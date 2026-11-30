@@ -49,7 +49,7 @@
         <tomcat.version>11.0.27</tomcat.version>
         <!-- Jackson 2 (HTTP JSON mapper, kept for API compatibility) and Jackson 3 (Boot 4 default).
              Imported ahead of spring-boot-dependencies so the patched versions win. -->
-        <jackson2.version>2.21.8</jackson2.version>
+        <jackson2.version>2.21.9</jackson2.version>
         <jackson3.version>3.1.8</jackson3.version>
         <!-- os-core-common declares lettuce-core as provided; CVE-2025-58057 requires >= 7.5.2.RELEASE -->
         <lettuce.version>7.5.2.RELEASE</lettuce.version>
