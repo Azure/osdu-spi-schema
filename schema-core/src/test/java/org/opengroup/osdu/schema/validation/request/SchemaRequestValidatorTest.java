@@ -43,4 +43,15 @@ public class SchemaRequestValidatorTest {
         assertEquals(true, schemaValidator.isValid(schemaInputObject, constraintValidatorContext));
     }
 
+    @Test
+    public void test_UnserializableInput_Schema() {
+        assertEquals(false, schemaValidator.isValid(new UnserializableSchema(), constraintValidatorContext));
+    }
+
+    static class UnserializableSchema {
+        public String getContent() {
+            throw new IllegalStateException("cannot serialize");
+        }
+    }
+
 }
