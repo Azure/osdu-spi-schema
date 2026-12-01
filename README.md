@@ -9,6 +9,9 @@
 
 Schema stores and serves the schemas that define every OSDU record type, both the shared schemas every partition sees and the private schemas a single partition registers.
 
+> [!NOTE]
+> Version 2.0.0 aligns version numbers across the OSDU SPI service repositories. The major bump does not by itself mark a breaking change.
+
 ## At a glance
 
 | | |
