@@ -1,5 +1,6 @@
 variables:
   CORE_BUILD_SUBDIR: schema-core
+  SONAR_QUALITY_GATE: "required"
 
   GCP_BUILD_SUBDIR: provider/schema-gc
   GCP_INT_TEST_SUBDIR: testing/schema-test-gc
