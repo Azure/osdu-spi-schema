@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -37,6 +38,8 @@ import org.opengroup.osdu.schema.logging.AuditLogger;
 import org.opengroup.osdu.schema.model.QueryParams;
 import org.opengroup.osdu.schema.model.SchemaIdentity;
 import org.opengroup.osdu.schema.model.SchemaInfo;
+import org.opengroup.osdu.schema.model.SchemaInfoPage;
+import org.opengroup.osdu.schema.model.SchemaInfoResponse;
 import org.opengroup.osdu.schema.model.SchemaRequest;
 import org.opengroup.osdu.schema.provider.interfaces.messagebus.IMessageBus;
 import org.opengroup.osdu.schema.provider.interfaces.schemainfostore.ISchemaInfoStore;
@@ -116,8 +119,10 @@ public class SchemaServiceTest {
 	private Date currDate = new Date();
 
 	@BeforeEach
-	public void setUp() {
+	public void setUp() throws ApplicationException {
 		schemaService.setSchemaResolver(schemaResolver);
+		when(schemaInfoStore.getSchemaInfoPage(any(), any(), anyInt())).thenCallRealMethod();
+		when(schemaInfoStore.getSystemSchemaInfoPage(any(), anyInt())).thenCallRealMethod();
 	}
 
 	@Test
@@ -853,6 +858,77 @@ public class SchemaServiceTest {
 
 		Assertions.assertEquals(1, (result.size()));
 		Assertions.assertEquals("os:abc:well:1.1.1", (result.get(0).getSchemaIdentity().getId()));
+	}
+
+	@Test
+	public void testGetSchemaInfoList_UsesStorePageCountsForTotalCount()
+			throws ApplicationException, BadRequestException {
+		QueryParams queryParams = QueryParams.builder().authority("os").limit(10).offset(1).build();
+		List<SchemaInfo> schemaPub = new LinkedList<>(List.of(getMockSchemaInfo()));
+		List<SchemaInfo> schemaInt = new LinkedList<>(List.of(getMockSchemaInfo_INTERNAL_EntityWellBore()));
+
+		Mockito.when(headers.getPartitionId()).thenReturn("tenant");
+		Mockito.doReturn(new SchemaInfoPage(schemaPub, 500))
+				.when(schemaInfoStore).getSystemSchemaInfoPage(queryParams, 11);
+		Mockito.doReturn(new SchemaInfoPage(schemaInt, 300))
+				.when(schemaInfoStore).getSchemaInfoPage(queryParams, "tenant", 11);
+
+		SchemaInfoResponse response = schemaService.getSchemaInfoList(queryParams);
+
+		Assertions.assertEquals(800, response.getTotalCount());
+		Assertions.assertEquals(1, response.getCount());
+		Assertions.assertEquals("os:abc:well:1.1.1", response.getSchemaInfos().get(0).getSchemaIdentity().getId());
+		verify(schemaInfoStore, Mockito.never()).getSystemSchemaInfoList(any());
+		verify(schemaInfoStore, Mockito.never()).getSchemaInfoList(any(), any());
+	}
+
+	@Test
+	public void testGetSchemaInfoList_SharedScope_QueriesOnlySystemPage()
+			throws ApplicationException, BadRequestException {
+		QueryParams queryParams = QueryParams.builder().scope("SHARED").limit(5).build();
+
+		Mockito.doReturn(new SchemaInfoPage(new LinkedList<>(List.of(getMockSchemaInfo())), 42))
+				.when(schemaInfoStore).getSystemSchemaInfoPage(queryParams, 5);
+
+		SchemaInfoResponse response = schemaService.getSchemaInfoList(queryParams);
+
+		Assertions.assertEquals(42, response.getTotalCount());
+		Assertions.assertEquals(1, response.getCount());
+		verify(schemaInfoStore, Mockito.never()).getSchemaInfoPage(any(), any(), anyInt());
+	}
+
+	@Test
+	public void testGetSchemaInfoList_InternalScope_QueriesOnlyTenantPage()
+			throws ApplicationException, BadRequestException {
+		QueryParams queryParams = QueryParams.builder().scope("INTERNAL").limit(5).offset(3).build();
+
+		Mockito.when(headers.getPartitionId()).thenReturn("tenant");
+		Mockito.doReturn(new SchemaInfoPage(new LinkedList<>(), 3))
+				.when(schemaInfoStore).getSchemaInfoPage(queryParams, "tenant", 8);
+
+		SchemaInfoResponse response = schemaService.getSchemaInfoList(queryParams);
+
+		Assertions.assertEquals(3, response.getTotalCount());
+		Assertions.assertEquals(0, response.getCount());
+		verify(schemaInfoStore, Mockito.never()).getSystemSchemaInfoPage(any(), anyInt());
+	}
+
+	@Test
+	public void testGetSchemaInfoList_LatestVersion_DoesNotUseStorePages()
+			throws ApplicationException, BadRequestException {
+		QueryParams queryParams = QueryParams.builder().authority("os").latestVersion(true).limit(10).build();
+
+		Mockito.when(headers.getPartitionId()).thenReturn("tenant");
+		Mockito.when(schemaInfoStore.getSystemSchemaInfoList(queryParams))
+				.thenReturn(new LinkedList<>(List.of(getMockSchemaInfo())));
+		Mockito.when(schemaInfoStore.getSchemaInfoList(queryParams, "tenant"))
+				.thenReturn(new LinkedList<>(List.of(getMockSchemaInfo_Published_InternalScope())));
+
+		SchemaInfoResponse response = schemaService.getSchemaInfoList(queryParams);
+
+		Assertions.assertEquals(response.getSchemaInfos().size(), response.getTotalCount());
+		verify(schemaInfoStore, Mockito.never()).getSystemSchemaInfoPage(any(), anyInt());
+		verify(schemaInfoStore, Mockito.never()).getSchemaInfoPage(any(), any(), anyInt());
 	}
 
 	@Test
