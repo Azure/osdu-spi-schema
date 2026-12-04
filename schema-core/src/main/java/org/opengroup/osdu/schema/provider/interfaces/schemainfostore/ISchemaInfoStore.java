@@ -3,13 +3,14 @@ package org.opengroup.osdu.schema.provider.interfaces.schemainfostore;
 
 import java.util.List;
 
+import org.apache.commons.lang3.NotImplementedException;
 import org.opengroup.osdu.schema.exceptions.ApplicationException;
 import org.opengroup.osdu.schema.exceptions.BadRequestException;
 import org.opengroup.osdu.schema.exceptions.NotFoundException;
 import org.opengroup.osdu.schema.model.QueryParams;
 import org.opengroup.osdu.schema.model.SchemaInfo;
+import org.opengroup.osdu.schema.model.SchemaInfoPage;
 import org.opengroup.osdu.schema.model.SchemaRequest;
-import org.apache.commons.lang3.NotImplementedException;
 
 public interface ISchemaInfoStore {
 
@@ -37,6 +38,29 @@ public interface ISchemaInfoStore {
 
     default List<SchemaInfo> getSystemSchemaInfoList(QueryParams queryParams) throws ApplicationException {
         throw new NotImplementedException();
+    }
+
+    /**
+     * Returns tenant schema infos matching {@code queryParams}, ordered by ascending dateCreated, along with
+     * the total number of matches.
+     * <p>
+     * The result must contain at least the first {@code maxItems} matches (or all of them, if there are fewer).
+     * Implementations may return more items than requested; the caller applies the final offset and limit.
+     * The default implementation returns every match.
+     */
+    default SchemaInfoPage getSchemaInfoPage(QueryParams queryParams, String tenantId, int maxItems)
+            throws ApplicationException {
+        List<SchemaInfo> schemaInfos = getSchemaInfoList(queryParams, tenantId);
+        return new SchemaInfoPage(schemaInfos, schemaInfos.size());
+    }
+
+    /**
+     * System schema counterpart of {@link #getSchemaInfoPage(QueryParams, String, int)}, with the same contract.
+     */
+    default SchemaInfoPage getSystemSchemaInfoPage(QueryParams queryParams, int maxItems)
+            throws ApplicationException {
+        List<SchemaInfo> schemaInfos = getSystemSchemaInfoList(queryParams);
+        return new SchemaInfoPage(schemaInfos, schemaInfos.size());
     }
 
     boolean isUnique(String schemaId, String tenantId) throws ApplicationException;
