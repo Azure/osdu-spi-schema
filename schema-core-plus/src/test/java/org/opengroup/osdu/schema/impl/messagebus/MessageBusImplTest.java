@@ -227,6 +227,24 @@ public class MessageBusImplTest {
     verify(auditLogger, never()).systemSchemaNotificationSuccess(any());
   }
 
+  @Test
+  public void should_continuePublishingRemainingTenants_WhenTenantEntryIsNull() {
+    when(eventMessagingPropertiesConfig.isMessagingEnabled()).thenReturn(true);
+
+    TenantInfo tenant2 = buildTenant("tenant-b", "partition-b");
+    OqmDestination dest2 = OqmDestination.builder().partitionId("partition-b").build();
+
+    when(tenantFactory.listTenantInfo()).thenReturn(Arrays.asList(null, tenant2));
+    when(destinationProvider.getDestination(tenant2, "")).thenReturn(dest2);
+    when(headers.getHeaders()).thenReturn(new HashMap<>());
+
+    sut.publishMessageForSystemSchema(SCHEMA_ID, EVENT_TYPE);
+
+    verify(driver, times(1)).publish(any(OqmMessage.class), any(), eq(dest2));
+    verify(auditLogger, times(1)).systemSchemaNotificationFailure(Collections.singletonList(SCHEMA_ID));
+    verify(auditLogger, never()).systemSchemaNotificationSuccess(any());
+  }
+
   private TenantInfo buildTenant(String name, String dataPartitionId) {
     TenantInfo info = new TenantInfo();
     info.setName(name);

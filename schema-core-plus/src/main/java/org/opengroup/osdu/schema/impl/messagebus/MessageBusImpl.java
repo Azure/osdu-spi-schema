@@ -110,9 +110,10 @@ public class MessageBusImpl implements IMessageBus {
         this.driver.publish(message, oqmTopic, destination);
       } catch (Exception e) {
         hasFailures = true;
+        String partitionId = Objects.isNull(tenant) ? null : tenant.getDataPartitionId();
         this.logger.error(String.format(
             "Failed to publish system schema event for schemaId %s to partition %s",
-            schemaId, tenant.getDataPartitionId()), e);
+            schemaId, partitionId), e);
       }
     }
 
