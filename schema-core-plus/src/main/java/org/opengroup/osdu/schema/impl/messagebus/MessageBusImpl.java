@@ -48,6 +48,8 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class MessageBusImpl implements IMessageBus {
 
+  private static final Gson GSON = new Gson();
+
   private final OqmDriver driver;
   private final DestinationProvider<OqmDestination> destinationProvider;
   private final TenantInfo tenantInfo;
@@ -97,11 +99,14 @@ public class MessageBusImpl implements IMessageBus {
       return;
     }
 
+    String data = serializeMessageData(schemaId, eventType);
+    this.headers.addCorrelationIdIfMissing();
+
     boolean hasFailures = false;
     for (TenantInfo tenant : tenants) {
       try {
         OqmDestination destination = destinationProvider.getDestination(tenant, "");
-        OqmMessage message = createMessage(schemaId, eventType, tenant, true);
+        OqmMessage message = buildMessage(data, tenant, true);
         this.driver.publish(message, oqmTopic, destination);
       } catch (Exception e) {
         hasFailures = true;
@@ -139,16 +144,18 @@ public class MessageBusImpl implements IMessageBus {
   }
 
   private OqmMessage createMessage(String schemaId, String eventType) {
-    return createMessage(schemaId, eventType, this.tenantInfo, false);
+    String data = serializeMessageData(schemaId, eventType);
+    this.headers.addCorrelationIdIfMissing();
+    return buildMessage(data, this.tenantInfo, false);
   }
 
-  private OqmMessage createMessage(String schemaId, String eventType, TenantInfo targetTenant,
-      boolean overridePartitionId) {
+  private String serializeMessageData(String schemaId, String eventType) {
     SchemaPubSubInfo schemaPubSubMsg = new SchemaPubSubInfo(schemaId, eventType);
+    return GSON.toJson(Collections.singletonList(schemaPubSubMsg));
+  }
 
-    String data = new Gson().toJson(Collections.singletonList(schemaPubSubMsg));
-
-    this.headers.addCorrelationIdIfMissing();
+  private OqmMessage buildMessage(String data, TenantInfo targetTenant,
+      boolean overridePartitionId) {
     Map<String, String> attributes = new HashMap<>(headers.getHeaders());
     attributes.put(DpsHeaders.ACCOUNT_ID, targetTenant.getName());
     if (overridePartitionId) {

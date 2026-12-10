@@ -177,6 +177,7 @@ public class MessageBusImplTest {
     assertEquals(CORRELATION_ID, messages.get(1).getAttributes().get(DpsHeaders.CORRELATION_ID));
     assertFalse(messages.get(1).getAttributes().containsKey(DpsHeaders.AUTHORIZATION));
 
+    verify(headers, times(1)).addCorrelationIdIfMissing();
     verify(auditLogger, times(1)).systemSchemaNotificationSuccess(Collections.singletonList(SCHEMA_ID));
     verify(auditLogger, never()).systemSchemaNotificationFailure(any());
 
