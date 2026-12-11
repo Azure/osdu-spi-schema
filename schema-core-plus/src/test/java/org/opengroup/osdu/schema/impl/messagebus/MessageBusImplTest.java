@@ -223,7 +223,8 @@ public class MessageBusImplTest {
 
     verify(driver, times(1)).publish(any(OqmMessage.class), any(), eq(dest1));
     verify(driver, times(1)).publish(any(OqmMessage.class), any(), eq(dest2));
-    verify(auditLogger, times(1)).systemSchemaNotificationFailure(Collections.singletonList(SCHEMA_ID));
+    verify(auditLogger, times(1)).systemSchemaNotificationFailure(
+        Collections.singletonList(SCHEMA_ID + " (failed partitions: partition-a)"));
     verify(auditLogger, never()).systemSchemaNotificationSuccess(any());
   }
 
@@ -241,7 +242,8 @@ public class MessageBusImplTest {
     sut.publishMessageForSystemSchema(SCHEMA_ID, EVENT_TYPE);
 
     verify(driver, times(1)).publish(any(OqmMessage.class), any(), eq(dest2));
-    verify(auditLogger, times(1)).systemSchemaNotificationFailure(Collections.singletonList(SCHEMA_ID));
+    verify(auditLogger, times(1)).systemSchemaNotificationFailure(
+        Collections.singletonList(SCHEMA_ID + " (failed partitions: unknown)"));
     verify(auditLogger, never()).systemSchemaNotificationSuccess(any());
   }
 

@@ -18,9 +18,11 @@
 package org.opengroup.osdu.schema.impl.messagebus;
 
 import com.google.gson.Gson;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import jakarta.annotation.PostConstruct;
@@ -102,23 +104,24 @@ public class MessageBusImpl implements IMessageBus {
     String data = serializeMessageData(schemaId, eventType);
     this.headers.addCorrelationIdIfMissing();
 
-    boolean hasFailures = false;
+    List<String> failedPartitions = new ArrayList<>();
     for (TenantInfo tenant : tenants) {
       try {
         OqmDestination destination = destinationProvider.getDestination(tenant, "");
         OqmMessage message = buildMessage(data, tenant, true);
         this.driver.publish(message, oqmTopic, destination);
       } catch (Exception e) {
-        hasFailures = true;
         String partitionId = Objects.isNull(tenant) ? null : tenant.getDataPartitionId();
+        failedPartitions.add(Objects.isNull(partitionId) ? "unknown" : partitionId);
         this.logger.error(String.format(
             "Failed to publish system schema event for schemaId %s to partition %s",
             schemaId, partitionId), e);
       }
     }
 
-    if (hasFailures) {
-      this.auditLogger.systemSchemaNotificationFailure(Collections.singletonList(schemaId));
+    if (!failedPartitions.isEmpty()) {
+      this.auditLogger.systemSchemaNotificationFailure(Collections.singletonList(
+          String.format("%s (failed partitions: %s)", schemaId, String.join(", ", failedPartitions))));
     } else {
       this.auditLogger.systemSchemaNotificationSuccess(Collections.singletonList(schemaId));
     }
