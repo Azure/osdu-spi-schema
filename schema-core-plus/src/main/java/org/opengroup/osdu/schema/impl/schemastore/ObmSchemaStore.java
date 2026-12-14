@@ -214,7 +214,7 @@ public class ObmSchemaStore implements ISchemaStore {
     String dataPartitionId = headers.getPartitionId();
     String fileName = schemaId + SchemaConstants.JSON_EXTENSION;
     String bucketName = getSchemaBucketName(dataPartitionId);
-    return driver.deleteBlob(bucketName, fileName, getDestination(this.headers.getPartitionId()));
+    return deleteBlobIfPresent(bucketName, fileName, getDestination(dataPartitionId));
   }
 
   /**
@@ -228,7 +228,12 @@ public class ObmSchemaStore implements ISchemaStore {
   public boolean cleanSystemSchemaProject(String schemaId) {
     String fileName = schemaId + SchemaConstants.JSON_EXTENSION;
     String systemSchemaBucketName = getSystemSchemaBucketName();
-    return driver.deleteBlob(systemSchemaBucketName, fileName, getSystemDestination());
+    return deleteBlobIfPresent(systemSchemaBucketName, fileName, getSystemDestination());
+  }
+
+  private boolean deleteBlobIfPresent(String bucketName, String fileName, ObmDestination destination) {
+    return driver.deleteBlob(bucketName, fileName, destination)
+        || driver.getBlob(bucketName, fileName, destination) == null;
   }
 
   private String getSchemaBucketName(String dataPartitionId) {

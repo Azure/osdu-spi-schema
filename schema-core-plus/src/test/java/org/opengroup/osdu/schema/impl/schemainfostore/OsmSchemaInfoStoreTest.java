@@ -3,19 +3,29 @@ package org.opengroup.osdu.schema.impl.schemainfostore;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.junit.rules.ExpectedException;
@@ -30,9 +40,15 @@ import org.opengroup.osdu.core.common.provider.interfaces.ITenantFactory;
 import org.opengroup.osdu.core.osm.core.model.Destination;
 import org.opengroup.osdu.core.osm.core.model.Kind;
 import org.opengroup.osdu.core.osm.core.model.Namespace;
+import org.opengroup.osdu.core.osm.core.model.query.GetQuery;
+import org.opengroup.osdu.core.osm.core.model.query.PatchQuery;
+import org.opengroup.osdu.core.osm.core.model.where.Where;
+import org.opengroup.osdu.core.osm.core.model.where.condition.Condition;
 import org.opengroup.osdu.core.osm.core.service.Context;
+import org.opengroup.osdu.core.osm.core.service.Transaction;
 import org.opengroup.osdu.core.osm.core.translate.TranslatorException;
 import org.opengroup.osdu.core.osm.core.translate.TranslatorRuntimeException;
+import org.opengroup.osdu.core.osm.core.translate.ViewResult;
 import org.opengroup.osdu.schema.configuration.PropertiesConfiguration;
 import org.opengroup.osdu.schema.constants.SchemaConstants;
 import org.opengroup.osdu.schema.destination.provider.impl.OsmDestinationProvider;
@@ -45,6 +61,7 @@ import org.opengroup.osdu.schema.model.QueryParams;
 import org.opengroup.osdu.schema.model.SchemaIdentity;
 import org.opengroup.osdu.schema.model.SchemaInfo;
 import org.opengroup.osdu.schema.model.SchemaRequest;
+import org.opengroup.osdu.schema.provider.interfaces.schemainfostore.ISchemaInfoStore;
 import org.springframework.test.context.junit4.SpringJUnit4ClassRunner;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -55,6 +72,7 @@ public class OsmSchemaInfoStoreTest {
   public MockitoRule mockitoRule = MockitoJUnit.rule();
 
   private static final String COMMON_TENANT_ID = "common";
+  private static final String SCHEMA_ID = "schemaInfo.schemaIdentity.id";
   private static final Destination DESTINATION = Destination.builder()
       .partitionId("partitionId")
       .namespace(new Namespace("namespace"))
@@ -218,21 +236,66 @@ public class OsmSchemaInfoStoreTest {
     assertFalse(schemaInfoStore.isUniqueSystemSchema(schemaId));
   }
 
+  private Transaction stubDevelopmentRowLock() {
+    Transaction transaction = mock(Transaction.class);
+    when(context.beginTransaction(DESTINATION)).thenReturn(transaction);
+    when(context.getForUpdate(any())).thenReturn(List.of(getMockSchemaObject_Published()));
+    return transaction;
+  }
+
+  @Test
+  public void testUpdateSchemaInfo_LocksDevelopmentRowBeforeUpsert() throws Exception {
+    this.setUpMocks("test", "os:wks:well.1.1.1");
+    when(headers.getUserEmail()).thenReturn("hmadhani@delfi.com");
+    Transaction transaction = stubDevelopmentRowLock();
+    when(context.upsertAndGet(any(), any())).thenReturn(getMockSchemaObject_Published());
+
+    schemaInfoStore.updateSchemaInfo(getMockSchemaObject_Published());
+
+    ArgumentCaptor<GetQuery<SchemaRequest>> lock = ArgumentCaptor.forClass(GetQuery.class);
+    InOrder order = inOrder(context, transaction);
+    order.verify(context).getForUpdate(lock.capture());
+    order.verify(context).upsertAndGet(any(), any());
+    order.verify(transaction).commitIfActive();
+    assertEquals(List.of(
+            "schemaInfo.schemaIdentity.id = \"os:wks:well.1.1.1\"",
+            "schemaInfo.status = \"DEVELOPMENT\""),
+        predicates(lock.getValue().getWhere()));
+  }
+
+  @Test
+  public void testUpdateSchemaInfo_RejectsRowThatIsNotInDevelopment() {
+    this.setUpMocks("test", "os:wks:well.1.1.1");
+    when(headers.getUserEmail()).thenReturn("hmadhani@delfi.com");
+    Transaction transaction = stubDevelopmentRowLock();
+    when(context.getForUpdate(any())).thenReturn(Collections.emptyList());
+
+    BadRequestException e = assertThrows(BadRequestException.class,
+        () -> schemaInfoStore.updateSchemaInfo(getMockSchemaObject_Published()));
+
+    assertEquals(SchemaConstants.INVALID_SCHEMA_UPDATE, e.getMessage());
+    verify(context, never()).upsertAndGet(any(), any());
+    verify(transaction, never()).commitIfActive();
+    verify(transaction).rollbackIfActive();
+  }
+
   @Test
   public void testUpdateSchemaInfo()
-      throws NotFoundException, ApplicationException, BadRequestException {
+      throws Exception {
     String tenantId = "test";
     this.setUpMocks(tenantId, "os:wks:well.1.1.1");
     when(headers.getUserEmail()).thenReturn("hmadhani@delfi.com");
+    stubDevelopmentRowLock();
     when(context.upsertAndGet(any(), any())).thenReturn(getMockSchemaObject_Published());
     assertNotNull(schemaInfoStore.updateSchemaInfo(getMockSchemaObject_Published()));
   }
 
   @Test
   public void testUpdateSchemaInfo_SystemSchemas()
-      throws NotFoundException, ApplicationException, BadRequestException {
+      throws Exception {
     this.setUpMocks(COMMON_TENANT_ID, "os:wks:well.1.1.1");
     when(headers.getUserEmail()).thenReturn("hmadhani@delfi.com");
+    stubDevelopmentRowLock();
     when(context.upsertAndGet(any(), any())).thenReturn(getMockSchemaObject_Published());
     assertNotNull(schemaInfoStore.updateSystemSchemaInfo(getMockSchemaObject_Published()));
   }
@@ -266,6 +329,23 @@ public class OsmSchemaInfoStoreTest {
     } catch (BadRequestException e) {
       assertEquals("Invalid SuperSededBy id", e.getMessage());
 
+    } catch (Exception e) {
+      fail("Should not get different exception");
+    }
+  }
+
+  @Test
+  public void testUpdateSchemaInfo_SupersededByPendingDeleteException()
+      throws NotFoundException, ApplicationException, BadRequestException {
+    // Pending-delete rows keep their id but have no status; they must not count as superseding schemas.
+    when(context.findOne(any())).thenReturn(Optional.of(
+        SchemaRequest.builder().schemaInfo(new SchemaInfo()).build()));
+    try {
+      this.setUpMocks("test", "os:wks:well.1.1.1");
+      schemaInfoStore.updateSchemaInfo(getMockSchemaObject_SuperSededBy());
+      fail("Should not succeed");
+    } catch (BadRequestException e) {
+      assertEquals("Invalid SuperSededBy id", e.getMessage());
     } catch (Exception e) {
       fail("Should not get different exception");
     }
@@ -381,9 +461,10 @@ public class OsmSchemaInfoStoreTest {
 
   @Test
   public void testUpdateSchemaInfo_ApplicationException()
-      throws NotFoundException, ApplicationException, BadRequestException {
+      throws Exception {
     this.setUpMocks("test", "os:wks:well.1.1.1");
     when(headers.getUserEmail()).thenReturn("dummy-user");
+    stubDevelopmentRowLock();
     when(context.upsertAndGet(any(), any())).thenThrow(TranslatorRuntimeException.class);
     try {
       schemaInfoStore.updateSchemaInfo(getMockSchemaObject_Published());
@@ -398,9 +479,10 @@ public class OsmSchemaInfoStoreTest {
 
   @Test
   public void testUpdateSchemaInfo_ApplicationException_SystemSchemas()
-      throws NotFoundException, ApplicationException, BadRequestException {
+      throws Exception {
     this.setUpMocks(COMMON_TENANT_ID, "os:wks:well.1.1.1");
     when(headers.getUserEmail()).thenReturn("dummy-user");
+    stubDevelopmentRowLock();
     when(context.upsertAndGet(any(), any())).thenThrow(TranslatorRuntimeException.class);
     try {
       schemaInfoStore.updateSystemSchemaInfo(getMockSchemaObject_Published());
@@ -465,6 +547,179 @@ public class OsmSchemaInfoStoreTest {
             .entityType("test").schemaVersionMajor(1l).schemaVersionMinor(1l).scope("test")
             .status("test")
             .latestVersion(false).limit(100).offset(0).build(), "test").size());
+  }
+
+  @Test
+  public void testFindSchemaIdsReferencing_ReturnsMatchingIds() throws Exception {
+    String schemaId = "os:wks:well:1.0.0";
+    String dependentId = "os:wks:wellbore:2.0.0";
+    when(context.getViewResultsAsList(any(), eq(List.of(SCHEMA_ID)), eq(false)))
+        .thenReturn(List.of(viewOf(dependentId)));
+
+    List<String> result = schemaInfoStore.findSchemaIdsReferencing(schemaId);
+
+    assertEquals(List.of(dependentId), result);
+    ArgumentCaptor<GetQuery<SchemaRequest>> query = ArgumentCaptor.forClass(GetQuery.class);
+    verify(context).getViewResultsAsList(query.capture(), any(), eq(false));
+    assertEquals(List.of(
+            "NOT(schemaInfo.schemaIdentity.id = \"os:wks:well:1.0.0\")",
+            "schema.**.\"$ref\" = \"os:wks:well:1.0.0\"",
+            "schema.**.\"$ref\" = \"#/definitions/os:wks:well:1.0.0\""),
+        predicates(query.getValue().getWhere()));
+  }
+
+  @Test
+  public void testFindSchemaIdsReferencing_MapsQueryFailure() {
+    when(context.getViewResultsAsList(any(), any(), eq(false)))
+        .thenThrow(new TranslatorRuntimeException("Persistence", new RuntimeException()));
+
+    ApplicationException e = assertThrows(ApplicationException.class,
+        () -> schemaInfoStore.findSchemaIdsReferencing("os:wks:well:1.0.0"));
+
+    assertEquals(SchemaConstants.INTERNAL_SERVER_ERROR, e.getMessage());
+  }
+
+  @Test
+  public void testFindSystemSchemaIdsReferencing_ReturnsMatchingIds() throws Exception {
+    String schemaId = "os:wks:well:1.0.0";
+    String dependentId = "os:wks:wellbore:2.0.0";
+    when(tenantFactory.listTenantInfo()).thenReturn(Collections.emptyList());
+    when(context.getViewResultsAsList(any(), eq(List.of(SCHEMA_ID)), eq(false)))
+        .thenReturn(List.of(viewOf(dependentId)));
+
+    List<String> result = schemaInfoStore.findSystemSchemaIdsReferencing(schemaId);
+
+    assertEquals(List.of(dependentId), result);
+  }
+
+  @Test
+  public void testFindSystemSchemaIdsReferencing_IncludesPrivateTenantDependents() throws Exception {
+    String schemaId = "os:wks:well:1.0.0";
+    String systemDependentId = "os:wks:wellbore:2.0.0";
+    String privateDependentId = "os:wks:wellbore-private:3.0.0";
+    String privateTenant = "tenant1";
+    TenantInfo privateTenantInfo = mock(TenantInfo.class);
+
+    when(privateTenantInfo.getDataPartitionId()).thenReturn(privateTenant);
+    when(tenantFactory.listTenantInfo()).thenReturn(List.of(privateTenantInfo));
+    when(context.getViewResultsAsList(any(), eq(List.of(SCHEMA_ID)), eq(false)))
+        .thenReturn(List.of(viewOf(systemDependentId)), List.of(viewOf(privateDependentId)));
+
+    List<String> result = schemaInfoStore.findSystemSchemaIdsReferencing(schemaId);
+
+    assertEquals(List.of(privateDependentId, systemDependentId), result);
+  }
+
+  @Test
+  public void testDeleteDevelopmentMetadataMarksOnlyEligibleRows()
+      throws Exception {
+    String schemaId = "os:wks:well:1.0.0";
+    when(context.patch(any())).thenReturn(0, 1, 0, 1);
+
+    assertFalse(schemaInfoStore.markDevelopmentSchemaForDeletion(schemaId));
+    assertTrue(schemaInfoStore.markDevelopmentSchemaForDeletion(schemaId));
+    assertFalse(schemaInfoStore.markDevelopmentSystemSchemaForDeletion(schemaId));
+    assertTrue(schemaInfoStore.markDevelopmentSystemSchemaForDeletion(schemaId));
+
+    ArgumentCaptor<PatchQuery<SchemaRequest>> patches = ArgumentCaptor.forClass(PatchQuery.class);
+    verify(context, times(4)).patch(patches.capture());
+    PatchQuery<SchemaRequest> privatePatch = patches.getAllValues().get(0);
+    PatchQuery<SchemaRequest> systemPatch = patches.getAllValues().get(2);
+    for (PatchQuery<SchemaRequest> patch : List.of(privatePatch, systemPatch)) {
+      assertEquals(List.of("schemaInfo.status", "schema"), patch.getRemovals());
+      assertEquals(Map.of("deletePending", true), patch.getAssignments());
+    }
+    assertEquals(List.of(
+            "schemaInfo.schemaIdentity.id = \"os:wks:well:1.0.0\"",
+            "schemaInfo.status = \"DEVELOPMENT\"",
+            "schemaInfo.scope = \"INTERNAL\""),
+        predicates(privatePatch.getWhere()));
+    assertEquals(List.of(
+            "schemaInfo.schemaIdentity.id = \"os:wks:well:1.0.0\"",
+            "schemaInfo.status = \"DEVELOPMENT\""),
+        predicates(systemPatch.getWhere()));
+  }
+
+  @Test
+  public void testDeleteDevelopmentMetadataMapsPatchFailure() {
+    when(context.patch(any()))
+        .thenThrow(new TranslatorRuntimeException("SQL", new RuntimeException()));
+
+    ApplicationException e = assertThrows(ApplicationException.class,
+        () -> schemaInfoStore.markDevelopmentSchemaForDeletion("os:wks:well:1.0.0"));
+
+    assertEquals(SchemaConstants.INTERNAL_SERVER_ERROR, e.getMessage());
+  }
+
+  @Test
+  public void testPendingDeleteIsRetainedWhenCleanupFailsAndRemovedOnRetry() throws Exception {
+    String schemaId = "os:wks:well:1.0.0";
+    Transaction failed = mock(Transaction.class);
+    Transaction retried = mock(Transaction.class);
+    when(context.beginTransaction(DESTINATION)).thenReturn(failed, retried);
+    when(context.getForUpdate(any())).thenReturn(List.of(new SchemaRequest()));
+
+    assertThrows(ApplicationException.class, () ->
+        schemaInfoStore.completePendingDelete(schemaId, false, () -> {
+          throw new ApplicationException("temporary failure");
+        }));
+    verify(failed).rollbackIfActive();
+    verify(failed, never()).commitIfActive();
+    verify(context, never()).delete(any(), any(), any());
+
+    assertTrue(schemaInfoStore.completePendingDelete(schemaId, false, () -> { }));
+    ArgumentCaptor<Where> deleted = ArgumentCaptor.forClass(Where.class);
+    InOrder order = inOrder(context, retried);
+    order.verify(context).delete(eq(SchemaRequest.class), eq(DESTINATION), deleted.capture());
+    order.verify(retried).commitIfActive();
+    assertEquals(List.of(
+            "schemaInfo.schemaIdentity.id = \"os:wks:well:1.0.0\"",
+            "deletePending = true"),
+        predicates(deleted.getValue()));
+  }
+
+  @Test
+  public void testCompletePendingDeleteSkipsCleanupWhenNothingIsPending() throws Exception {
+    Transaction transaction = mock(Transaction.class);
+    when(context.beginTransaction(DESTINATION)).thenReturn(transaction);
+    when(context.getForUpdate(any())).thenReturn(Collections.emptyList());
+    ISchemaInfoStore.DeleteCleanup cleanup = mock(ISchemaInfoStore.DeleteCleanup.class);
+
+    assertFalse(schemaInfoStore.completePendingDelete("os:wks:well:1.0.0", true, cleanup));
+
+    verify(cleanup, never()).run();
+    verify(context, never()).delete(any(), any(), any());
+    verify(transaction).rollbackIfActive();
+  }
+
+  @Test
+  public void testCompletePendingDeleteMapsDeleteFailure() throws Exception {
+    Transaction transaction = mock(Transaction.class);
+    when(context.beginTransaction(DESTINATION)).thenReturn(transaction);
+    when(context.getForUpdate(any())).thenReturn(List.of(new SchemaRequest()));
+    doThrow(TranslatorException.class).when(context).delete(any(), any(), any());
+
+    ApplicationException e = assertThrows(ApplicationException.class,
+        () -> schemaInfoStore.completePendingDelete("os:wks:well:1.0.0", false, () -> { }));
+
+    assertEquals(SchemaConstants.INTERNAL_SERVER_ERROR, e.getMessage());
+    verify(transaction, never()).commitIfActive();
+    verify(transaction).rollbackIfActive();
+  }
+
+  private static ViewResult viewOf(String schemaId) {
+    ViewResult view = new ViewResult();
+    view.put(SCHEMA_ID, schemaId);
+    return view;
+  }
+
+  private static List<String> predicates(Where where) {
+    if (where instanceof Condition condition) {
+      return condition.getCondition().stream()
+          .flatMap(nested -> predicates(nested).stream())
+          .toList();
+    }
+    return List.of(where.toString());
   }
 
   @Test

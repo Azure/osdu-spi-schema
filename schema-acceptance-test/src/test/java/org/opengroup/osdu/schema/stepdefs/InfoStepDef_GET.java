@@ -26,6 +26,7 @@ import java.util.List;
 public class InfoStepDef_GET extends BaseGetInfoCucumberAcceptanceTests {
 
   public InfoStepDef_GET() {
-    super(UserType.PRIVILEGED_USER, ServiceType.SCHEMA_V1, List.of());
+    super(UserType.PRIVILEGED_USER, ServiceType.SCHEMA_V1,
+        List.of("featureFlag.schemaDelete.enabled"));
   }
 }

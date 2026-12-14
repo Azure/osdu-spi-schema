@@ -119,7 +119,7 @@
 		<dependency>
 			<groupId>org.opengroup.osdu</groupId>
 			<artifactId>os-osm-core</artifactId>
-			<version>1.0.0</version>
+			<version>${os-osm.version}</version>
 			<exclusions>
 				<exclusion>
 					<groupId>org.opengroup.osdu</groupId>

@@ -97,6 +97,26 @@ public class AuditEventsTest {
     }
 
     @Test
+    public void should_createSchemaDeletedEvent() {
+        AuditPayload payload = auditEvents.getSchemaDeleted(AuditStatus.FAILURE, resources);
+        assertNotNull(payload);
+        Map<String, Object> auditLog = getAuditLog(payload);
+        assertEquals(AuditEvents.SCHEMA_DELETED_ID, auditLog.get("actionId"));
+        assertEquals(AuditAction.DELETE, auditLog.get("action"));
+        assertEquals(Collections.singletonList(SchemaConstants.ENTITLEMENT_SERVICE_GROUP_EDITORS), auditLog.get("requiredGroupsForAction"));
+    }
+
+    @Test
+    public void should_createSystemSchemaDeletedEvent() {
+        AuditPayload payload = auditEvents.getSystemSchemaDeleted(AuditStatus.SUCCESS, resources);
+        assertNotNull(payload);
+        Map<String, Object> auditLog = getAuditLog(payload);
+        assertEquals(AuditEvents.SCHEMA_DELETED_ID, auditLog.get("actionId"));
+        assertEquals(AuditAction.DELETE, auditLog.get("action"));
+        assertEquals(Arrays.asList(SchemaConstants.WORKFLOW_SYSTEM_ADMIN, SchemaConstants.ENTITLEMENT_SERVICE_SYSTEM_SCHEMA_EDITORS), auditLog.get("requiredGroupsForAction"));
+    }
+
+    @Test
     public void should_createFailureEvent() {
         AuditPayload payload = auditEvents.getSchemaRegistered(AuditStatus.FAILURE, resources);
         assertNotNull(payload);

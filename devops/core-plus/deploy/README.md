@@ -45,8 +45,11 @@ First you need to set variables in **values.yaml** file using any code editor. S
 **data.partitionHost** | partition host | string | "http://partition" | yes
 **data.schemaTopicName** | topic for schema changes events | string | "schema-changed" | yes
 **data.schemaChangedMessagingEnabled** | whether schema changed messaging is enabled | boolean | true | yes
+**data.schemaDeleteEnabled** | whether schema DELETE APIs are enabled (`featureFlag.schemaDelete.enabled`). Chart default `true` is an intentional CIMPL/core-plus opt-in so stock installs can exercise DELETE/AC. App property default remains `false` when `SCHEMA_DELETE_ENABLED` is unset; GC Helm chart defaults to `false`. | boolean | true | yes
 **data.enableCleanup** | whether schema cleanup is enabled | boolean | false | yes
 **data.schemaHost** | schema host | string | "http://schema" | yes
+
+If schema DELETE fails during blob cleanup or event publication, retry the same DELETE request. Schema Service retains a pending deletion record and reserves the schema ID until cleanup and publication complete. A retry can publish the event again if the broker accepted it before the service recorded completion.
 
 ### Deployment variables
 
