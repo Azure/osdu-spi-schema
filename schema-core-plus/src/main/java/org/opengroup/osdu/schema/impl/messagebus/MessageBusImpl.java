@@ -18,8 +18,11 @@
 package org.opengroup.osdu.schema.impl.messagebus;
 
 import com.google.gson.Gson;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import jakarta.annotation.PostConstruct;
@@ -29,6 +32,7 @@ import org.opengroup.osdu.core.common.logging.JaxRsDpsLog;
 import org.opengroup.osdu.core.common.model.http.AppException;
 import org.opengroup.osdu.core.common.model.http.DpsHeaders;
 import org.opengroup.osdu.core.common.model.tenant.TenantInfo;
+import org.opengroup.osdu.core.common.provider.interfaces.ITenantFactory;
 import org.opengroup.osdu.oqm.core.OqmDriver;
 import org.opengroup.osdu.oqm.core.OqmDriverRuntimeException;
 import org.opengroup.osdu.oqm.core.model.OqmDestination;
@@ -46,9 +50,12 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class MessageBusImpl implements IMessageBus {
 
+  private static final Gson GSON = new Gson();
+
   private final OqmDriver driver;
   private final DestinationProvider<OqmDestination> destinationProvider;
   private final TenantInfo tenantInfo;
+  private final ITenantFactory tenantFactory;
 
   private final DpsHeaders headers;
   private final EventMessagingPropertiesConfig eventMessagingPropertiesConfig;
@@ -80,16 +87,43 @@ public class MessageBusImpl implements IMessageBus {
 
   @Override
   public void publishMessageForSystemSchema(String schemaId, String eventType) {
-    if (this.eventMessagingPropertiesConfig.isMessagingEnabled()) {
-      OqmDestination destination = destinationProvider.getDestination(headers.getPartitionId());
-
-      healthCheckTopic(schemaId, true);
-
-      OqmMessage message = createMessage(schemaId, eventType);
-      this.driver.publish(message, oqmTopic, destination);
-      this.auditLogger.systemSchemaNotificationSuccess(Collections.singletonList(schemaId));
-    } else {
+    if (!this.eventMessagingPropertiesConfig.isMessagingEnabled()) {
       this.logger.info(SchemaConstants.SCHEMA_NOTIFICATION_IS_DISABLED);
+      return;
+    }
+
+    healthCheckTopic(schemaId, true);
+
+    Collection<TenantInfo> tenants = this.tenantFactory.listTenantInfo();
+    if (Objects.isNull(tenants) || tenants.isEmpty()) {
+      this.logger.info(String.format(
+          "No tenants found for system schema event; skipping publish for schemaId: %s", schemaId));
+      return;
+    }
+
+    String data = serializeMessageData(schemaId, eventType);
+    this.headers.addCorrelationIdIfMissing();
+
+    List<String> failedPartitions = new ArrayList<>();
+    for (TenantInfo tenant : tenants) {
+      try {
+        OqmDestination destination = destinationProvider.getDestination(tenant, "");
+        OqmMessage message = buildMessage(data, tenant, true);
+        this.driver.publish(message, oqmTopic, destination);
+      } catch (Exception e) {
+        String partitionId = Objects.isNull(tenant) ? null : tenant.getDataPartitionId();
+        failedPartitions.add(Objects.isNull(partitionId) ? "unknown" : partitionId);
+        this.logger.error(String.format(
+            "Failed to publish system schema event for schemaId %s to partition %s",
+            schemaId, partitionId), e);
+      }
+    }
+
+    if (!failedPartitions.isEmpty()) {
+      this.auditLogger.systemSchemaNotificationFailure(Collections.singletonList(
+          String.format("%s (failed partitions: %s)", schemaId, String.join(", ", failedPartitions))));
+    } else {
+      this.auditLogger.systemSchemaNotificationSuccess(Collections.singletonList(schemaId));
     }
   }
 
@@ -114,16 +148,25 @@ public class MessageBusImpl implements IMessageBus {
   }
 
   private OqmMessage createMessage(String schemaId, String eventType) {
-    SchemaPubSubInfo schemaPubSubMsg = new SchemaPubSubInfo(schemaId, eventType);
-
-    String data = new Gson().toJson(Collections.singletonList(schemaPubSubMsg));
-
+    String data = serializeMessageData(schemaId, eventType);
     this.headers.addCorrelationIdIfMissing();
-    Map<String, String> headersMap = headers.getHeaders();
-    headersMap.put(DpsHeaders.ACCOUNT_ID, this.tenantInfo.getName());
-    headersMap.remove(DpsHeaders.AUTHORIZATION);
+    return buildMessage(data, this.tenantInfo, false);
+  }
 
-    Map<String, String> attributes = new HashMap<>(headersMap);
+  private String serializeMessageData(String schemaId, String eventType) {
+    SchemaPubSubInfo schemaPubSubMsg = new SchemaPubSubInfo(schemaId, eventType);
+    return GSON.toJson(Collections.singletonList(schemaPubSubMsg));
+  }
+
+  private OqmMessage buildMessage(String data, TenantInfo targetTenant,
+      boolean overridePartitionId) {
+    Map<String, String> attributes = new HashMap<>(headers.getHeaders());
+    attributes.put(DpsHeaders.ACCOUNT_ID, targetTenant.getName());
+    if (overridePartitionId) {
+      attributes.put(DpsHeaders.DATA_PARTITION_ID, targetTenant.getDataPartitionId());
+    }
+    attributes.remove(DpsHeaders.AUTHORIZATION);
+
     return OqmMessage.builder()
         .data(data)
         .attributes(attributes)
