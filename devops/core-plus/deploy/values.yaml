@@ -13,6 +13,8 @@ data:
   partitionHost: "http://partition"
   schemaTopicName: "schema-changed"
   schemaChangedMessagingEnabled: true
+  # Enabled for CIMPL / acceptance so DELETE AC can run; app default remains false.
+  schemaDeleteEnabled: true
   enableCleanup: false
   schemaHost: "http://schema"
   #Deployments

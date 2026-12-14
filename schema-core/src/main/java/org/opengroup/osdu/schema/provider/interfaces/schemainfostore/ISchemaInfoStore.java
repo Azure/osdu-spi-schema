@@ -74,4 +74,49 @@ public interface ISchemaInfoStore {
     default boolean cleanSystemSchema(String schemaId) throws ApplicationException {
         throw new NotImplementedException();
     }
+
+    /**
+     * Atomically marks tenant metadata for deletion if it still belongs to an INTERNAL DEVELOPMENT schema.
+     * Returns false if no row matched.
+     */
+    default boolean markDevelopmentSchemaForDeletion(String schemaId) throws ApplicationException {
+        throw new NotImplementedException();
+    }
+
+    /**
+     * Atomically marks system metadata for deletion if the schema is still in DEVELOPMENT.
+     * Returns false if no row matched.
+     */
+    default boolean markDevelopmentSystemSchemaForDeletion(String schemaId) throws ApplicationException {
+        throw new NotImplementedException();
+    }
+
+    /** Runs pending cleanup under a per-schema lock and removes the marker on success. */
+    default boolean completePendingDelete(String schemaId, boolean system, DeleteCleanup cleanup)
+            throws ApplicationException {
+        return false;
+    }
+
+    @FunctionalInterface
+    interface DeleteCleanup {
+        void run() throws ApplicationException;
+    }
+
+    /**
+     * Returns ids of other schemas in the tenant catalog whose JSON body {@code $ref}s
+     * {@code schemaId} (raw id or {@code #/definitions/{schemaId}}). Empty when none.
+     */
+    default List<String> findSchemaIdsReferencing(String schemaId) throws ApplicationException {
+        throw new NotImplementedException();
+    }
+
+    /**
+     * Returns ids of schemas whose JSON body {@code $ref}s {@code schemaId} (raw id or
+     * {@code #/definitions/{schemaId}}) for system DELETE / references preview: other schemas in
+     * the system catalog, plus private tenant catalogs that still reference the shared id.
+     * Empty when none.
+     */
+    default List<String> findSystemSchemaIdsReferencing(String schemaId) throws ApplicationException {
+        throw new NotImplementedException();
+    }
 }

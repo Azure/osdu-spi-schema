@@ -29,6 +29,9 @@ import org.springframework.test.context.junit4.SpringJUnit4ClassRunner;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @RunWith(SpringJUnit4ClassRunner.class)
@@ -217,6 +220,147 @@ public class ObmSchemaStoreTest {
         Boolean result = schemaStore.cleanSystemSchemaProject(FILE_PATH);
 
         Assert.assertEquals(true, result);
+    }
+
+    @Test
+    public void testCleanSchemaProject_DeleteSucceeds_DoesNotProbeBlob() {
+        when(headers.getPartitionId()).thenReturn(dataPartitionId);
+        when(tenantFactory.getTenantInfo(dataPartitionId)).thenReturn(TenantInfo);
+        when(TenantInfo.getProjectId()).thenReturn("test");
+        when(driver.deleteBlob(any(), any(), any())).thenReturn(true);
+
+        Assert.assertTrue(schemaStore.cleanSchemaProject(FILE_PATH));
+        verify(driver, never()).getBlob(any(), any(), any());
+    }
+
+    @Test
+    public void testCleanSchemaProject_DeleteFails_BlobAlreadyMissing_ReturnsTrue() {
+        when(headers.getPartitionId()).thenReturn(dataPartitionId);
+        when(tenantFactory.getTenantInfo(dataPartitionId)).thenReturn(TenantInfo);
+        when(TenantInfo.getProjectId()).thenReturn("test");
+        when(driver.deleteBlob(any(), any(), any())).thenReturn(false);
+        // S3 driver returns null (not an exception) when the key does not exist.
+        when(driver.getBlob(any(), any(), any())).thenReturn(null);
+
+        Assert.assertTrue(schemaStore.cleanSchemaProject(FILE_PATH));
+    }
+
+    @Test
+    public void testCleanSchemaProject_DeleteFails_BlobStillPresent_ReturnsFalse() {
+        when(headers.getPartitionId()).thenReturn(dataPartitionId);
+        when(tenantFactory.getTenantInfo(dataPartitionId)).thenReturn(TenantInfo);
+        when(TenantInfo.getProjectId()).thenReturn("test");
+        when(driver.deleteBlob(any(), any(), any())).thenReturn(false);
+        when(driver.getBlob(any(), any(), any())).thenReturn(blob);
+
+        Assert.assertFalse(schemaStore.cleanSchemaProject(FILE_PATH));
+    }
+
+    @Test
+    public void testCleanSchemaProject_DeleteFails_GetBlobErrors_PropagatesException() {
+        expectedException.expect(ObmDriverRuntimeException.class);
+
+        when(headers.getPartitionId()).thenReturn(dataPartitionId);
+        when(tenantFactory.getTenantInfo(dataPartitionId)).thenReturn(TenantInfo);
+        when(TenantInfo.getProjectId()).thenReturn("test");
+        when(driver.deleteBlob(any(), any(), any())).thenReturn(false);
+        // Transient driver errors must not be treated as "blob is gone".
+        when(driver.getBlob(any(), any(), any()))
+            .thenThrow(new ObmDriverRuntimeException(500, new RuntimeException()));
+
+        schemaStore.cleanSchemaProject(FILE_PATH);
+    }
+
+    @Test
+    public void testCleanSystemSchemaProject_DeleteFails_BlobAlreadyMissing_ReturnsTrue() {
+        when(tenantFactory.getTenantInfo(COMMON_TENANT_ID)).thenReturn(TenantInfo);
+        when(TenantInfo.getProjectId()).thenReturn(COMMON_TENANT_ID);
+        when(driver.deleteBlob(any(), any(), any())).thenReturn(false);
+        when(driver.getBlob(any(), any(), any())).thenReturn(null);
+
+        Assert.assertTrue(schemaStore.cleanSystemSchemaProject(FILE_PATH));
+    }
+
+    @Test
+    public void testCleanSystemSchemaProject_DeleteFails_BlobStillPresent_ReturnsFalse() {
+        when(tenantFactory.getTenantInfo(COMMON_TENANT_ID)).thenReturn(TenantInfo);
+        when(TenantInfo.getProjectId()).thenReturn(COMMON_TENANT_ID);
+        when(driver.deleteBlob(any(), any(), any())).thenReturn(false);
+        when(driver.getBlob(any(), any(), any())).thenReturn(blob);
+
+        Assert.assertFalse(schemaStore.cleanSystemSchemaProject(FILE_PATH));
+    }
+
+    @Test
+    public void testGetSchema_DriverError_ThrowsApplicationException() throws ApplicationException, NotFoundException {
+        expectedException.expect(ApplicationException.class);
+        expectedException.expectMessage(SchemaConstants.INTERNAL_SERVER_ERROR);
+        String filePath = FILE_PATH + SchemaConstants.JSON_EXTENSION;
+
+        when(headers.getPartitionId()).thenReturn(dataPartitionId);
+        when(tenantFactory.getTenantInfo(dataPartitionId)).thenReturn(TenantInfo);
+        when(TenantInfo.getProjectId()).thenReturn("test");
+        when(driver.getBlobContent(any(), eq(filePath), any()))
+            .thenThrow(new ObmDriverRuntimeException(500, new RuntimeException()));
+
+        schemaStore.getSchema(dataPartitionId, FILE_PATH);
+    }
+
+    @Test
+    public void testGetSchema_NoSuchKey_ThrowsNotFoundException() throws ApplicationException, NotFoundException {
+        expectedException.expect(NotFoundException.class);
+        expectedException.expectMessage(SchemaConstants.SCHEMA_NOT_PRESENT);
+        String filePath = FILE_PATH + SchemaConstants.JSON_EXTENSION;
+
+        when(headers.getPartitionId()).thenReturn(dataPartitionId);
+        when(tenantFactory.getTenantInfo(dataPartitionId)).thenReturn(TenantInfo);
+        when(TenantInfo.getProjectId()).thenReturn("test");
+        when(driver.getBlobContent(any(), eq(filePath), any()))
+            .thenThrow(new ObmDriverRuntimeException("NoSuchKey",
+                new IllegalArgumentException("Blob is unavailable due to incorrect parameters")));
+
+        schemaStore.getSchema(dataPartitionId, FILE_PATH);
+    }
+
+    @Test
+    public void testGetSchema_NullPointerFromDriver_ThrowsNotFoundException() throws ApplicationException, NotFoundException {
+        expectedException.expect(NotFoundException.class);
+        expectedException.expectMessage(SchemaConstants.SCHEMA_NOT_PRESENT);
+        String filePath = FILE_PATH + SchemaConstants.JSON_EXTENSION;
+
+        when(headers.getPartitionId()).thenReturn(dataPartitionId);
+        when(tenantFactory.getTenantInfo(dataPartitionId)).thenReturn(TenantInfo);
+        when(TenantInfo.getProjectId()).thenReturn("test");
+        when(driver.getBlobContent(any(), eq(filePath), any())).thenThrow(new NullPointerException());
+
+        schemaStore.getSchema(dataPartitionId, FILE_PATH);
+    }
+
+    @Test
+    public void testGetSystemSchema_NoSuchKey_ThrowsNotFoundException() throws ApplicationException, NotFoundException {
+        expectedException.expect(NotFoundException.class);
+        expectedException.expectMessage(SchemaConstants.SCHEMA_NOT_PRESENT);
+
+        when(tenantFactory.getTenantInfo(COMMON_TENANT_ID)).thenReturn(TenantInfo);
+        when(TenantInfo.getProjectId()).thenReturn(COMMON_TENANT_ID);
+        when(driver.getBlobContent(any(), any(), any()))
+            .thenThrow(new ObmDriverRuntimeException("NoSuchKey",
+                new IllegalArgumentException("Blob is unavailable due to incorrect parameters")));
+
+        schemaStore.getSystemSchema(FILE_PATH);
+    }
+
+    @Test
+    public void testGetSystemSchema_DriverError_ThrowsApplicationException() throws ApplicationException, NotFoundException {
+        expectedException.expect(ApplicationException.class);
+        expectedException.expectMessage(SchemaConstants.INTERNAL_SERVER_ERROR);
+
+        when(tenantFactory.getTenantInfo(COMMON_TENANT_ID)).thenReturn(TenantInfo);
+        when(TenantInfo.getProjectId()).thenReturn(COMMON_TENANT_ID);
+        when(driver.getBlobContent(any(), any(), any()))
+            .thenThrow(new ObmDriverRuntimeException(500, new RuntimeException()));
+
+        schemaStore.getSystemSchema(FILE_PATH);
     }
 
 }

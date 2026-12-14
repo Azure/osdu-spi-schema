@@ -10,7 +10,9 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.opengroup.osdu.core.common.feature.IFeatureFlag;
 import org.opengroup.osdu.core.common.model.http.AppError;
+import org.opengroup.osdu.core.common.model.http.AppException;
 import org.opengroup.osdu.schema.constants.SchemaConstants;
 import org.opengroup.osdu.schema.exceptions.ApplicationException;
 import org.opengroup.osdu.schema.exceptions.BadRequestException;
@@ -18,14 +20,15 @@ import org.opengroup.osdu.schema.exceptions.NotFoundException;
 import org.opengroup.osdu.schema.model.QueryParams;
 import org.opengroup.osdu.schema.model.SchemaInfo;
 import org.opengroup.osdu.schema.model.SchemaInfoResponse;
+import org.opengroup.osdu.schema.model.SchemaReferencesResponse;
 import org.opengroup.osdu.schema.model.SchemaRequest;
 import org.opengroup.osdu.schema.model.SchemaUpsertResponse;
 import org.opengroup.osdu.schema.service.ISchemaService;
 import org.opengroup.osdu.schema.validation.request.SchemaInfoRequestValidator;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -43,10 +46,17 @@ import static org.opengroup.osdu.schema.constants.SchemaConstants.GET_SCHEMA_200
 @Tag(name = "schema-api", description = "Schema API - Core Schema related endpoints")
 public class SchemaController {
 
-    @Autowired
-    ISchemaService schemaService;
-    @Autowired
-    SchemaInfoRequestValidator schemaInfoRequestValidator;
+    private final ISchemaService schemaService;
+    private final SchemaInfoRequestValidator schemaInfoRequestValidator;
+    private final IFeatureFlag featureFlag;
+
+    public SchemaController(ISchemaService schemaService,
+            SchemaInfoRequestValidator schemaInfoRequestValidator,
+            IFeatureFlag featureFlag) {
+        this.schemaService = schemaService;
+        this.schemaInfoRequestValidator = schemaInfoRequestValidator;
+        this.featureFlag = featureFlag;
+    }
 
     @Operation(summary = "${schemaApi.createSchema.summary}", description = "${schemaApi.createSchema.description}",
             security = {@SecurityRequirement(name = "Authorization")}, tags = { "schema-api" })
@@ -166,5 +176,58 @@ public class SchemaController {
         SchemaUpsertResponse upsertResp = schemaService.upsertSchema(schemaRequest);
         ResponseEntity<SchemaInfo> response = new ResponseEntity<>(upsertResp.getSchemaInfo(), upsertResp.getHttpCode());
         return response;
+    }
+
+    @Operation(summary = "${schemaApi.deleteSchema.summary}", description = "${schemaApi.deleteSchema.description}",
+            security = {@SecurityRequirement(name = "Authorization")}, tags = { "schema-api" })
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "204", description = "Schema deleted successfully"),
+            @ApiResponse(responseCode = "400", description = "Bad user input, schema state is invalid for deletion (e.g., status is PUBLISHED/OBSOLETE, or scope is SHARED on this private API), another schema in the same partition still $ref's this id (dependents listed), or invalid schema ID format.", content = {@Content(schema = @Schema(implementation = AppError.class))}),
+            @ApiResponse(responseCode = "401", description = "Unauthorized", content = {@Content(schema = @Schema(implementation = AppError.class))}),
+            @ApiResponse(responseCode = "403", description = "User lacks required role permissions to perform schema deletion.", content = {@Content(schema = @Schema(implementation = AppError.class))}),
+            @ApiResponse(responseCode = "404", description = "Requested Schema not found in repository.", content = {@Content(schema = @Schema(implementation = AppError.class))}),
+            @ApiResponse(responseCode = "405", description = "Method not allowed. Schema DELETE API is disabled.", content = {@Content(schema = @Schema(implementation = AppError.class))}),
+            @ApiResponse(responseCode = "500", description = "Internal Server Error. If blob cleanup failed, the schema stays pending deletion; retry DELETE to finish it.", content = {@Content(schema = @Schema(implementation = AppError.class))}),
+            @ApiResponse(responseCode = "502", description = "Bad Gateway", content = {@Content(schema = @Schema(implementation = AppError.class))}),
+            @ApiResponse(responseCode = "503", description = "Service Unavailable", content = {@Content(schema = @Schema(implementation = AppError.class))})
+    })
+    @DeleteMapping("/{id}")
+    @PreAuthorize("@authorizationFilter.hasRole('" + SchemaConstants.ENTITLEMENT_SERVICE_GROUP_EDITORS + "')")
+    public ResponseEntity<Void> deleteSchema(
+            @Parameter(description = "The system id of the schema", in = ParameterIn.PATH)
+            @PathVariable("id") String id)
+            throws ApplicationException, NotFoundException, BadRequestException {
+        if (!featureFlag.isFeatureEnabled(SchemaConstants.SCHEMA_DELETE_FEATURE_NAME)) {
+            throw new AppException(HttpStatus.METHOD_NOT_ALLOWED.value(), "Method not allowed",
+                    SchemaConstants.SCHEMA_DELETE_DISABLED);
+        }
+        schemaService.deleteSchema(id);
+        return new ResponseEntity<>(HttpStatus.NO_CONTENT);
+    }
+
+    @Operation(summary = "${schemaApi.getSchemaReferences.summary}",
+            description = "${schemaApi.getSchemaReferences.description}",
+            security = {@SecurityRequirement(name = "Authorization")}, tags = {"schema-api"})
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Referencing schema ids returned",
+                    content = {@Content(schema = @Schema(implementation = SchemaReferencesResponse.class))}),
+            @ApiResponse(responseCode = "400", description = "Bad user input or invalid schema ID format",
+                    content = {@Content(schema = @Schema(implementation = AppError.class))}),
+            @ApiResponse(responseCode = "401", description = "Unauthorized",
+                    content = {@Content(schema = @Schema(implementation = AppError.class))}),
+            @ApiResponse(responseCode = "403", description = "User not authorized to perform the action.",
+                    content = {@Content(schema = @Schema(implementation = AppError.class))}),
+            @ApiResponse(responseCode = "404", description = "Requested Schema not found in repository",
+                    content = {@Content(schema = @Schema(implementation = AppError.class))}),
+            @ApiResponse(responseCode = "500", description = "Internal Server Error",
+                    content = {@Content(schema = @Schema(implementation = AppError.class))})
+    })
+    @GetMapping("/{id}/references")
+    @PreAuthorize("@authorizationFilter.hasRole('" + SchemaConstants.ENTITLEMENT_SERVICE_GROUP_VIEWERS + "')")
+    public ResponseEntity<SchemaReferencesResponse> getSchemaReferences(
+            @Parameter(description = "The system id of the schema", in = ParameterIn.PATH)
+            @PathVariable("id") String id)
+            throws ApplicationException, NotFoundException, BadRequestException {
+        return new ResponseEntity<>(schemaService.getSchemaReferences(id), HttpStatus.OK);
     }
 }
