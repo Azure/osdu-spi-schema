@@ -4,9 +4,11 @@ import com.google.inject.Inject;
 import io.cucumber.guice.ScenarioScoped;
 import lombok.Getter;
 import lombok.Setter;
+import org.opengroup.osdu.core.test.auth.TokenProvider;
 import org.opengroup.osdu.core.test.client.ClientException;
 import org.opengroup.osdu.core.test.client.SchemaClient;
 import org.opengroup.osdu.core.test.client.model.schema.SchemaModel;
+import org.opengroup.osdu.core.test.service.ServicesConfig;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -29,6 +31,8 @@ public class SchemaServiceScope {
     private String supersededById;
 
     private SchemaClient schemaClient;
+    private ServicesConfig servicesConfig;
+    private TokenProvider tokenProvider;
     private String currentPartitionId;
     private int lastStatusCode;
     private SchemaModel lastSchemaModel;

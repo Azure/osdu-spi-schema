@@ -23,6 +23,9 @@ public class AuditEvents {
 	public static final String SCHEMA_UPDATED_ID = "SC004";
 	public static final String SCHEMA_UPDATED_MESSAGE = "Schema update";
 
+	public static final String SCHEMA_DELETED_ID = "SC005";
+	public static final String SCHEMA_DELETED_MESSAGE = "Schema deleted";
+
 	private static final String UNKNOWN = "unknown";
   	private static final String UNKNOWN_IP = "0.0.0.0";
 
@@ -86,6 +89,14 @@ public class AuditEvents {
 				.build();
 	}
 
+	public AuditPayload getSchemaDeleted(AuditStatus status, List<String> resources) {
+		return createAuditPayloadBuilder(AuditOperation.SCHEMA_DELETED.getRequiredGroups(), status, SCHEMA_DELETED_ID)
+				.action(AuditAction.DELETE)
+				.message(getStatusMessage(status, SCHEMA_DELETED_MESSAGE))
+				.resources(resources)
+				.build();
+	}
+
 	// System schema operations
 
 	public AuditPayload getSystemSchemaRegistered(AuditStatus status, List<String> resources){
@@ -100,6 +111,14 @@ public class AuditEvents {
 		return createAuditPayloadBuilder(AuditOperation.SYSTEM_SCHEMA_UPDATED.getRequiredGroups(), status, SCHEMA_UPDATED_ID)
 				.action(AuditAction.UPDATE)
 				.message(getStatusMessage(status, SCHEMA_UPDATED_MESSAGE))
+				.resources(resources)
+				.build();
+	}
+
+	public AuditPayload getSystemSchemaDeleted(AuditStatus status, List<String> resources) {
+		return createAuditPayloadBuilder(AuditOperation.SYSTEM_SCHEMA_DELETED.getRequiredGroups(), status, SCHEMA_DELETED_ID)
+				.action(AuditAction.DELETE)
+				.message(getStatusMessage(status, SCHEMA_DELETED_MESSAGE))
 				.resources(resources)
 				.build();
 	}

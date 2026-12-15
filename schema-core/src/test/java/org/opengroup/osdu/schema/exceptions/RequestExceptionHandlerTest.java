@@ -7,6 +7,9 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.opengroup.osdu.core.common.logging.JaxRsDpsLog;
+import org.opengroup.osdu.core.common.model.http.AppError;
+import org.opengroup.osdu.core.common.model.http.AppException;
+import org.opengroup.osdu.schema.constants.SchemaConstants;
 import org.opengroup.osdu.schema.errors.Error;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -52,6 +55,19 @@ public class RequestExceptionHandlerTest {
         AccessDeniedException ex = new AccessDeniedException("access denied");
         ResponseEntity<Object> response = handler.handleAccessDeniedException(ex, mockRequest);
         Assertions.assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+    }
+
+    @Test
+    public void testAppExceptionReturnsAppErrorBody() {
+        AppException ex = new AppException(HttpStatus.METHOD_NOT_ALLOWED.value(), "Method not allowed",
+                SchemaConstants.SCHEMA_DELETE_DISABLED);
+        ResponseEntity<Object> response = handler.handleAppException(ex, mockRequest);
+        Assertions.assertEquals(HttpStatus.METHOD_NOT_ALLOWED, response.getStatusCode());
+        AppError body = (AppError) response.getBody();
+        Assertions.assertNotNull(body);
+        Assertions.assertEquals(405, body.getCode());
+        Assertions.assertEquals("Method not allowed", body.getReason());
+        Assertions.assertEquals(SchemaConstants.SCHEMA_DELETE_DISABLED, body.getMessage());
     }
 
     @Test
