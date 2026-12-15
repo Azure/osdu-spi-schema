@@ -65,6 +65,18 @@ public class AuditLogger {
 	public void schemaUpdatedFailure(List<String> resources){
 		this.writeLog(this.getAuditEvents().getSchemaUpdated(AuditStatus.FAILURE, resources));
 	}
+	public void schemaDeletedSuccess(List<String> resources) {
+		this.writeLog(this.getAuditEvents().getSchemaDeleted(AuditStatus.SUCCESS, resources));
+	}
+	public void schemaDeletedFailure(List<String> resources) {
+		this.writeLog(this.getAuditEvents().getSchemaDeleted(AuditStatus.FAILURE, resources));
+	}
+	public void systemSchemaDeletedSuccess(List<String> resources) {
+		this.writeLog(this.getAuditEvents().getSystemSchemaDeleted(AuditStatus.SUCCESS, resources));
+	}
+	public void systemSchemaDeletedFailure(List<String> resources) {
+		this.writeLog(this.getAuditEvents().getSystemSchemaDeleted(AuditStatus.FAILURE, resources));
+	}
 	public void systemSchemaUpdatedSuccess(List<String> resources){
 		this.writeLog(this.getAuditEvents().getSystemSchemaUpdated(AuditStatus.SUCCESS, resources));
 	}

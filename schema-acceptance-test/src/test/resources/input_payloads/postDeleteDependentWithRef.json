@@ -1,0 +1,26 @@
+{
+	"schemaInfo": {
+		"schemaIdentity": {
+			"authority": "SchemaSanityTest",
+			"source": "testSource",
+			"entityType": "testEntityDeleteRefDep",
+			"schemaVersionMajor": 1,
+			"schemaVersionMinor": 0,
+			"schemaVersionPatch": 0,
+			"id": "SchemaSanityTest:testSource:testEntityDeleteRefDep:1.0.0"
+		},
+		"status": "DEVELOPMENT"
+	},
+	"schema": {
+		"$schema": "http://json-schema.org/draft-07/schema#",
+		"title": "DependentWell",
+		"type": "object",
+		"properties": {
+			"SpatialLocation": {
+				"description": "Reference to another DEVELOPMENT schema (abstract fragment).",
+				"title": "AbstractRef",
+				"$ref": "SchemaSanityTest:testSource:testEntity:1.0.0"
+			}
+		}
+	}
+}

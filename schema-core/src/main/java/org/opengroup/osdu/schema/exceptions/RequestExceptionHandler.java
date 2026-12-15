@@ -9,6 +9,7 @@ import java.util.stream.Collectors;
 import jakarta.validation.ConstraintViolationException;
 
 import org.opengroup.osdu.core.common.logging.JaxRsDpsLog;
+import org.opengroup.osdu.core.common.model.http.AppException;
 import org.opengroup.osdu.schema.constants.SchemaConstants;
 import org.opengroup.osdu.schema.errors.Error;
 import org.opengroup.osdu.schema.errors.model.AuthorizationError;
@@ -172,6 +173,17 @@ public class RequestExceptionHandler{
         log.error(errorMessage);
         log.warning(errorMessage, ex);
         return buildResponseEntity(error);
+    }
+
+    @ExceptionHandler(AppException.class)
+    protected ResponseEntity<Object> handleAppException(AppException ex, WebRequest request) {
+        String errorMessage = ex.getError().getMessage() + getCorrelationId(request);
+        if (ex.getError().getCode() > 499) {
+            log.error(errorMessage, ex);
+        } else {
+            log.warning(errorMessage, ex);
+        }
+        return ResponseEntity.status(ex.getError().getCode()).body(ex.getError());
     }
 
     /*

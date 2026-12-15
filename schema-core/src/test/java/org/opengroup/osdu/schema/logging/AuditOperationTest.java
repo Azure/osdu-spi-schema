@@ -55,6 +55,14 @@ public class AuditOperationTest {
     }
 
     @Test
+    public void should_haveCorrectRolesForSystemSchemaDeleted() {
+        List<String> roles = AuditOperation.SYSTEM_SCHEMA_DELETED.getRequiredGroups();
+        assertEquals(2, roles.size());
+        assertTrue(roles.contains(SchemaConstants.WORKFLOW_SYSTEM_ADMIN));
+        assertTrue(roles.contains(SchemaConstants.ENTITLEMENT_SERVICE_SYSTEM_SCHEMA_EDITORS));
+    }
+
+    @Test
     public void should_returnUnmodifiableList() {
         assertThrows(UnsupportedOperationException.class,
                 () -> AuditOperation.SCHEMA_REGISTERED.getRequiredGroups().add("should-fail"));
@@ -62,6 +70,6 @@ public class AuditOperationTest {
 
     @Test
     public void should_haveAllOperationsDefined() {
-        assertEquals(6, AuditOperation.values().length);
+        assertEquals(8, AuditOperation.values().length);
     }
 }
