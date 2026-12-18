@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.0.1](https://github.com/Azure/osdu-spi-schema/compare/v2.0.0...v2.0.1) (2026-12-18)
+
+
+### 🔧 Miscellaneous
+
+* Sync template updates ([357ba16](https://github.com/Azure/osdu-spi-schema/commit/357ba1643d197490f13e44febb1bfacb644bc3b5))
+* Sync template updates ([1906495](https://github.com/Azure/osdu-spi-schema/commit/1906495f79f591577c2b6669348bc3d4b6ee8c9d))
+* **template-sync:** Sync template updates (updated 2026-12-12) ([9841a0a](https://github.com/Azure/osdu-spi-schema/commit/9841a0adca0c0114239c615b876a076b2928906c))
+* **template-sync:** Sync template updates (updated 2026-12-18) ([3a8f299](https://github.com/Azure/osdu-spi-schema/commit/3a8f2992b7e5ec5912afb5e59e39c1d30b8ef4df))
+
 ## [2.0.0](https://github.com/Azure/osdu-spi-schema/compare/v1.2.1...v2.0.0) (2026-12-01)
 
 
