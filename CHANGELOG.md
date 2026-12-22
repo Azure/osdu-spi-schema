@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.0.1](https://github.com/Azure/osdu-spi-schema/compare/v2.0.0...v2.0.1) (2026-12-22)
+
+
+### 🔧 Miscellaneous
+
+* **notice:** Refresh NOTICE from Component Governance ([bdf79d9](https://github.com/Azure/osdu-spi-schema/commit/bdf79d902901ab5afaa48baab52fbf0aae0efed3))
+* **notice:** Refresh NOTICE from Component Governance ([0c3ff4a](https://github.com/Azure/osdu-spi-schema/commit/0c3ff4a583e0729c1bf6efa987a16c0331c10472))
+* Sync template updates ([af2a2ab](https://github.com/Azure/osdu-spi-schema/commit/af2a2ab4a473801434ef0918521fe5352ba7e9bb))
+* Sync template updates ([357ba16](https://github.com/Azure/osdu-spi-schema/commit/357ba1643d197490f13e44febb1bfacb644bc3b5))
+* Sync template updates ([1906495](https://github.com/Azure/osdu-spi-schema/commit/1906495f79f591577c2b6669348bc3d4b6ee8c9d))
+* **template-sync:** Sync template updates (updated 2026-12-12) ([9841a0a](https://github.com/Azure/osdu-spi-schema/commit/9841a0adca0c0114239c615b876a076b2928906c))
+* **template-sync:** Sync template updates (updated 2026-12-18) ([3a8f299](https://github.com/Azure/osdu-spi-schema/commit/3a8f2992b7e5ec5912afb5e59e39c1d30b8ef4df))
+* **template-sync:** Sync template updates (updated 2026-12-21) ([773f4ad](https://github.com/Azure/osdu-spi-schema/commit/773f4adec18b24d170b554c13666506e7ccee7ec))
+
 ## [2.0.0](https://github.com/Azure/osdu-spi-schema/compare/v1.2.1...v2.0.0) (2026-12-01)
 
 
