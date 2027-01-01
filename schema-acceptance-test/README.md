@@ -23,7 +23,7 @@ Or a pre-configured bearer token can be used directly:
 |-------------------------|------------|-------------------------------------------------------|------------|--------|
 | `PRIVILEGED_USER_TOKEN` | `********` | Bearer token for the privileged test user (optional)  | yes        | -      |
 
-When `PRIVILEGED_USER_TOKEN` is set it is used as-is and OIDC variables are ignored.
+When `PRIVILEGED_USER_TOKEN` is set it is used as-is and OIDC variables are ignored for that user.
 
 **Entitlements configuration for integration accounts**
 

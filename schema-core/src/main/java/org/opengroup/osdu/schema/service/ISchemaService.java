@@ -6,6 +6,7 @@ import org.opengroup.osdu.schema.exceptions.NotFoundException;
 import org.opengroup.osdu.schema.model.QueryParams;
 import org.opengroup.osdu.schema.model.SchemaInfo;
 import org.opengroup.osdu.schema.model.SchemaInfoResponse;
+import org.opengroup.osdu.schema.model.SchemaReferencesResponse;
 import org.opengroup.osdu.schema.model.SchemaRequest;
 import org.opengroup.osdu.schema.model.SchemaUpsertResponse;
 
@@ -39,5 +40,38 @@ public interface ISchemaService {
 	 * @throws BadRequestException
 	 */
 	SchemaUpsertResponse upsertSystemSchema(SchemaRequest schemaRequest) throws ApplicationException, BadRequestException;
+
+	/**
+	 * Deletes a tenant schema that is in DEVELOPMENT status with INTERNAL scope.
+	 *
+	 * @param schemaId system-defined schema id
+	 */
+	void deleteSchema(String schemaId) throws BadRequestException, NotFoundException, ApplicationException;
+
+	/**
+	 * Deletes a SHARED (system) schema that is in DEVELOPMENT status.
+	 * Requires system-schema write authority (same as PUT /schemas/system).
+	 * Refused when another system schema or a private tenant schema still {@code $ref}s the id.
+	 *
+	 * @param schemaId system-defined schema id
+	 */
+	void deleteSystemSchema(String schemaId) throws BadRequestException, NotFoundException, ApplicationException;
+
+	/**
+	 * Lists tenant-store schema ids that {@code $ref} the given schema. Does not delete.
+	 *
+	 * @param schemaId system-defined schema id
+	 */
+	SchemaReferencesResponse getSchemaReferences(String schemaId)
+			throws BadRequestException, NotFoundException, ApplicationException;
+
+	/**
+	 * Lists schema ids that {@code $ref} the given system schema from the system catalog and from
+	 * private tenant catalogs. Does not delete.
+	 *
+	 * @param schemaId system-defined schema id
+	 */
+	SchemaReferencesResponse getSystemSchemaReferences(String schemaId)
+			throws BadRequestException, NotFoundException, ApplicationException;
 
 }

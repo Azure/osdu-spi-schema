@@ -118,6 +118,30 @@ public class AuditLoggerTest {
     }
 
     @Test
+    public void should_writeSchemaDeletedSuccessEvent() {
+        auditLogger.schemaDeletedSuccess(resources);
+        verify(logger, times(1)).audit(any());
+    }
+
+    @Test
+    public void should_writeSchemaDeletedFailureEvent() {
+        auditLogger.schemaDeletedFailure(resources);
+        verify(logger, times(1)).audit(any());
+    }
+
+    @Test
+    public void should_writeSystemSchemaDeletedSuccessEvent() {
+        auditLogger.systemSchemaDeletedSuccess(resources);
+        verify(logger, times(1)).audit(any());
+    }
+
+    @Test
+    public void should_writeSystemSchemaDeletedFailureEvent() {
+        auditLogger.systemSchemaDeletedFailure(resources);
+        verify(logger, times(1)).audit(any());
+    }
+
+    @Test
     public void should_writeSchemaNotificationSuccessEvent() {
         auditLogger.schemaNotificationSuccess(resources);
         verify(logger, times(1)).audit(any());
