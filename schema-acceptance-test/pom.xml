@@ -80,12 +80,13 @@
     <properties>
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <os-core-test.version>1.2.1</os-core-test.version>
+        <os-core-test.version>2.2.0</os-core-test.version>
         <cucumber.version>7.34.3</cucumber.version>
         <allure.version>2.34.0</allure.version>
         <lombok.version>1.18.46</lombok.version>
         <guice.version>5.1.0</guice.version>
         <maven-compiler-plugin.version>3.15.0</maven-compiler-plugin.version>
+        <maven-surefire-plugin.version>3.5.5</maven-surefire-plugin.version>
         <maven-failsafe-plugin.version>3.5.5</maven-failsafe-plugin.version>
     </properties>
 
@@ -140,6 +141,8 @@
                             </excludes>
                             <includes>
                                 <include>org.opengroup.osdu.schema.runner.SchemaServiceTestsRunner</include>
+                                <include>org.opengroup.osdu.schema.runner.SchemaServiceDeleteTestsRunner</include>
+                                <include>org.opengroup.osdu.schema.runner.SystemSchemaDeleteTestsRunner</include>
                             </includes>
                         </configuration>
                     </execution>

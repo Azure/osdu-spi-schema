@@ -92,6 +92,11 @@ public class SchemaConstants {
     public static final String SCHEMA_UPDATE_FAILED = "Schema updation failed";
     public static final String SCHEMA_UPDATE_EXCEPTION = "Only schema in developement stage can be updated";
     public static final String SCHEMA_PUT_CREATE_EXCEPTION = "Only schema in developement stage can be created through put";
+    public static final String SCHEMA_DELETE_STATUS_EXCEPTION = "Only schema in DEVELOPMENT status can be deleted";
+    public static final String SCHEMA_DELETE_SCOPE_EXCEPTION = "Only schema with INTERNAL scope can be deleted";
+    public static final String SCHEMA_DELETE_DISABLED = "Schema DELETE API is disabled.";
+    public static final String SCHEMA_DELETE_REFERENCED_EXCEPTION =
+            "Cannot delete schema {0}; it is referenced by: {1}";
     public static final String INVALID_SCHEMA_UPDATE = "Invalid schema to update, Schema not registered";
     public static final String SCHEMA_CREATION_FAILED_INVALID_OBJECT = "Schema creation failed due to invalid object";
     public static final String INVALID_INPUT = "The input is invalid. Object is invalid";
@@ -129,13 +134,14 @@ public class SchemaConstants {
     public static final String APPLICATION_NAME = "Schema Service";
 
     //pub-sub message
-    public final static String EVENT_SUBJECT = "schemachanged";
-    public final static String SCHEMA_CREATE_EVENT_TYPE = "create";
-    public final static String SCHEMA_UPDATE_EVENT_TYPE = "update";
-    public final static String KIND = "kind";
+    public static final String EVENT_SUBJECT = "schemachanged";
+    public static final String SCHEMA_CREATE_EVENT_TYPE = "create";
+    public static final String SCHEMA_UPDATE_EVENT_TYPE = "update";
+    public static final String SCHEMA_DELETE_EVENT_TYPE = "delete";
+    public static final String KIND = "kind";
 
     //Swagger
-    public final static String GET_SCHEMA_200_RESPONSE = "{\n" +
+    public static final String GET_SCHEMA_200_RESPONSE = "{\n" +
             "  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n" +
             "  \"description\": \"The entity shapefile.\",\n" +
             "  \"title\": \"ShapeFile\",\n" +
@@ -167,9 +173,9 @@ public class SchemaConstants {
 
 
     //schema-patch operation
-    public final static String OP_ADD = "add";
-    public final static String OP_REMOVE = "remove";
-    public final static String OP_REPLACE = "replace";
+    public static final String OP_ADD = "add";
+    public static final String OP_REMOVE = "remove";
+    public static final String OP_REPLACE = "replace";
 
     //Schema Composition Tags
     public static enum CompositionTags
@@ -193,4 +199,7 @@ public class SchemaConstants {
 
     public static final String ENTITLEMENT_SERVICE_SYSTEM_SCHEMA_EDITORS = "service.system-schema-service.editors";
     public static final String SYSTEM_PARTITION_NAME = "system";
+
+    /** Feature flag gating private and system schema DELETE APIs. */
+    public static final String SCHEMA_DELETE_FEATURE_NAME = "featureFlag.schemaDelete.enabled";
 }

@@ -26,7 +26,9 @@ import org.opengroup.osdu.schema.logging.AuditLogger;
 import org.opengroup.osdu.schema.model.QueryParams;
 import org.opengroup.osdu.schema.model.SchemaIdentity;
 import org.opengroup.osdu.schema.model.SchemaInfo;
+import org.opengroup.osdu.schema.model.SchemaInfoPage;
 import org.opengroup.osdu.schema.model.SchemaInfoResponse;
+import org.opengroup.osdu.schema.model.SchemaReferencesResponse;
 import org.opengroup.osdu.schema.model.SchemaRequest;
 import org.opengroup.osdu.schema.model.SchemaUpsertResponse;
 import org.opengroup.osdu.schema.provider.interfaces.messagebus.IMessageBus;
@@ -104,11 +106,20 @@ public class SchemaService implements ISchemaService {
         log.info(SchemaConstants.SCHEMA_GET_STARTED);
         try {
             schema = schemaStore.getSchema(dataPartitionId, schemaId);
+            // A blob can outlive a pending delete (blob cleanup failed); metadata decides visibility.
+            schemaInfoStore.getSchemaInfo(schemaId);
         } catch (NotFoundException e) {
-            schema = schemaStore.getSystemSchema(schemaId);
+            schema = getActiveSystemSchema(schemaId);
         }
 
         auditLogger.schemaRetrievedSuccess(Collections.singletonList(schema.toString()));
+        return schema;
+    }
+
+    private Object getActiveSystemSchema(String schemaId)
+            throws NotFoundException, ApplicationException {
+        Object schema = schemaStore.getSystemSchema(schemaId);
+        schemaInfoStore.getSystemSchemaInfo(schemaId);
         return schema;
     }
 
@@ -118,6 +129,197 @@ public class SchemaService implements ISchemaService {
             log.error(SchemaConstants.EMPTY_ID);
             throw new BadRequestException(SchemaConstants.EMPTY_ID);
         }
+    }
+
+    /**
+     * Blocks DELETE when another schema {@code $ref}s {@code schemaId}
+     * (raw id or resolved {@code #/definitions/{id}} form).
+     * Private DELETE checks the tenant catalog; system DELETE checks the system catalog and
+     * private tenant catalogs (so a private {@code $ref} blocks shared DEVELOPMENT delete).
+     * Provider implementation uses a Postgres JSONPath query over OSM JSONB (no blob scan).
+     */
+    private void assertNoReferencingSchemas(String schemaId, boolean isSystemSchema)
+            throws BadRequestException, ApplicationException {
+        String partitionId = isSystemSchema ? SchemaConstants.NAMESPACE : headers.getPartitionId();
+        long startedNanos = System.nanoTime();
+        log.debug(MessageFormat.format(
+                "Schema DELETE $ref check started: target={0} partition={1} system={2}",
+                schemaId, partitionId, isSystemSchema));
+        List<String> dependents = isSystemSchema
+                ? schemaInfoStore.findSystemSchemaIdsReferencing(schemaId)
+                : schemaInfoStore.findSchemaIdsReferencing(schemaId);
+        long elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L;
+        if (dependents != null && !dependents.isEmpty()) {
+            List<String> sorted = new ArrayList<>(dependents);
+            Collections.sort(sorted);
+            log.warning(MessageFormat.format(
+                    "Schema DELETE $ref check blocked: target={0} partition={1} dependents={2} elapsedMs={3}",
+                    schemaId, partitionId, String.join(", ", sorted), elapsedMs));
+            String message = MessageFormat.format(
+                    SchemaConstants.SCHEMA_DELETE_REFERENCED_EXCEPTION,
+                    schemaId,
+                    String.join(", ", sorted));
+            if (isSystemSchema) {
+                auditLogger.systemSchemaDeletedFailure(Collections.singletonList(schemaId));
+            } else {
+                auditLogger.schemaDeletedFailure(Collections.singletonList(schemaId));
+            }
+            throw new BadRequestException(message);
+        }
+        log.debug(MessageFormat.format(
+                "Schema DELETE $ref check clear: target={0} partition={1} dependentsFound=0 elapsedMs={2}",
+                schemaId, partitionId, elapsedMs));
+    }
+
+    /**
+     * Deletes a private DEVELOPMENT schema from the tenant store.
+     * Only schemas with status DEVELOPMENT and scope INTERNAL are eligible.
+     * Deletion is also blocked when another tenant schema references this schema via {@code $ref}.
+     *
+     * <p>Metadata records pending deletion until blob cleanup and notification succeed.
+     * Retrying DELETE resumes this work if either operation fails.
+     */
+    @Override
+    public void deleteSchema(String schemaId) throws BadRequestException, NotFoundException, ApplicationException {
+        if (StringUtils.isEmpty(schemaId)) {
+            auditLogger.schemaDeletedFailure(Collections.singletonList(schemaId));
+            log.error(SchemaConstants.EMPTY_ID);
+            throw new BadRequestException(SchemaConstants.EMPTY_ID);
+        }
+        SchemaInfo schemaInfo;
+        try {
+            schemaInfo = schemaInfoStore.getSchemaInfo(schemaId);
+        } catch (NotFoundException e) {
+            try {
+                if (completePendingDelete(schemaId, false)) {
+                    auditLogger.schemaDeletedSuccess(Collections.singletonList(schemaId));
+                    return;
+                }
+            } catch (ApplicationException | RuntimeException failure) {
+                auditLogger.schemaDeletedFailure(Collections.singletonList(schemaId));
+                throw failure;
+            }
+            auditLogger.schemaDeletedFailure(Collections.singletonList(schemaId));
+            throw e;
+        }
+        if (!SchemaScope.INTERNAL.equals(schemaInfo.getScope())) {
+            auditLogger.schemaDeletedFailure(Collections.singletonList(schemaId));
+            throw new BadRequestException(SchemaConstants.SCHEMA_DELETE_SCOPE_EXCEPTION);
+        }
+        if (!SchemaStatus.DEVELOPMENT.equals(schemaInfo.getStatus())) {
+            auditLogger.schemaDeletedFailure(Collections.singletonList(schemaId));
+            throw new BadRequestException(SchemaConstants.SCHEMA_DELETE_STATUS_EXCEPTION);
+        }
+        assertNoReferencingSchemas(schemaId, false);
+        try {
+            boolean marked = schemaInfoStore.markDevelopmentSchemaForDeletion(schemaId);
+            if (!completePendingDelete(schemaId, false) && !marked) {
+                throw new BadRequestException(SchemaConstants.SCHEMA_DELETE_STATUS_EXCEPTION);
+            }
+        } catch (ApplicationException | RuntimeException e) {
+            auditLogger.schemaDeletedFailure(Collections.singletonList(schemaId));
+            throw e;
+        }
+        auditLogger.schemaDeletedSuccess(Collections.singletonList(schemaId));
+    }
+
+    /**
+     * Deletes a SHARED DEVELOPMENT schema from the system store.
+     * System schemas are always SHARED by construction ({@code setScope(..., true)}).
+     * Only schemas with status DEVELOPMENT are eligible.
+     * Deletion is also blocked when another system schema or a private tenant schema
+     * references this schema via {@code $ref}.
+     *
+     * <p>Metadata records pending deletion until blob cleanup and notification succeed.
+     * Retrying DELETE resumes this work if either operation fails.
+     */
+    @Override
+    public void deleteSystemSchema(String schemaId)
+            throws BadRequestException, NotFoundException, ApplicationException {
+        if (StringUtils.isEmpty(schemaId)) {
+            auditLogger.systemSchemaDeletedFailure(Collections.singletonList(schemaId));
+            log.error(SchemaConstants.EMPTY_ID);
+            throw new BadRequestException(SchemaConstants.EMPTY_ID);
+        }
+        SchemaInfo schemaInfo;
+        try {
+            schemaInfo = schemaInfoStore.getSystemSchemaInfo(schemaId);
+        } catch (NotFoundException e) {
+            try {
+                if (completePendingDelete(schemaId, true)) {
+                    auditLogger.systemSchemaDeletedSuccess(Collections.singletonList(schemaId));
+                    return;
+                }
+            } catch (ApplicationException | RuntimeException failure) {
+                auditLogger.systemSchemaDeletedFailure(Collections.singletonList(schemaId));
+                throw failure;
+            }
+            auditLogger.systemSchemaDeletedFailure(Collections.singletonList(schemaId));
+            throw e;
+        }
+        if (!SchemaStatus.DEVELOPMENT.equals(schemaInfo.getStatus())) {
+            auditLogger.systemSchemaDeletedFailure(Collections.singletonList(schemaId));
+            throw new BadRequestException(SchemaConstants.SCHEMA_DELETE_STATUS_EXCEPTION);
+        }
+        assertNoReferencingSchemas(schemaId, true);
+        try {
+            boolean marked = schemaInfoStore.markDevelopmentSystemSchemaForDeletion(schemaId);
+            if (!completePendingDelete(schemaId, true) && !marked) {
+                throw new BadRequestException(SchemaConstants.SCHEMA_DELETE_STATUS_EXCEPTION);
+            }
+        } catch (ApplicationException | RuntimeException e) {
+            auditLogger.systemSchemaDeletedFailure(Collections.singletonList(schemaId));
+            throw e;
+        }
+        auditLogger.systemSchemaDeletedSuccess(Collections.singletonList(schemaId));
+    }
+
+    private boolean completePendingDelete(String schemaId, boolean system) throws ApplicationException {
+        return schemaInfoStore.completePendingDelete(schemaId, system, () -> {
+            if (!cleanSchemaProject(schemaId, system)) {
+                log.error("Schema delete pending: blob cleanup failed for id: " + schemaId);
+                throw new ApplicationException(SchemaConstants.INTERNAL_SERVER_ERROR);
+            }
+            if (system) {
+                messageBus.publishMessageForSystemSchema(schemaId, SchemaConstants.SCHEMA_DELETE_EVENT_TYPE);
+            } else {
+                messageBus.publishMessage(schemaId, SchemaConstants.SCHEMA_DELETE_EVENT_TYPE);
+            }
+        });
+    }
+
+    /**
+     * Returns tenant-store schema ids that {@code $ref} {@code schemaId}. Read-only; does not delete.
+     */
+    @Override
+    public SchemaReferencesResponse getSchemaReferences(String schemaId)
+            throws BadRequestException, NotFoundException, ApplicationException {
+        validateSchemaId(schemaId);
+        schemaInfoStore.getSchemaInfo(schemaId);
+        List<String> dependents = schemaInfoStore.findSchemaIdsReferencing(schemaId);
+        return buildReferencesResponse(schemaId, dependents);
+    }
+
+    /**
+     * Returns schema ids that {@code $ref} {@code schemaId} from the system catalog and from
+     * private tenant catalogs. Read-only; does not delete.
+     */
+    @Override
+    public SchemaReferencesResponse getSystemSchemaReferences(String schemaId)
+            throws BadRequestException, NotFoundException, ApplicationException {
+        validateSchemaId(schemaId);
+        schemaInfoStore.getSystemSchemaInfo(schemaId);
+        List<String> dependents = schemaInfoStore.findSystemSchemaIdsReferencing(schemaId);
+        return buildReferencesResponse(schemaId, dependents);
+    }
+
+    private SchemaReferencesResponse buildReferencesResponse(String schemaId, List<String> dependents) {
+        List<String> sorted = dependents == null ? new ArrayList<>() : new ArrayList<>(dependents);
+        Collections.sort(sorted);
+        return SchemaReferencesResponse.builder()
+                .id(schemaId)
+                .referencingSchemaIds(sorted)
+                .build();
     }
 
     /**
@@ -281,29 +483,35 @@ public class SchemaService implements ISchemaService {
             throws BadRequestException, ApplicationException {
 
         List<SchemaInfo> schemaList = new LinkedList<>();
+        long totalCount = 0;
 
         validatePagination(queryParams);
         latestVersionMajorMinorFiltersCheck(queryParams);
 
+        boolean latestVersion = queryParams.getLatestVersion() != null && queryParams.getLatestVersion();
+        // Latest-version grouping needs every match, so only the plain listing is paged in the store.
+        int maxItems = (int) Math.min((long) queryParams.getOffset() + queryParams.getLimit(), Integer.MAX_VALUE);
+
         if (queryParams.getScope() != null) {
 
             if (queryParams.getScope().equalsIgnoreCase(SchemaScope.SHARED.toString())) {
-                getSchemaInfos(queryParams, schemaList, true);
+                totalCount += getSchemaInfos(queryParams, schemaList, true, latestVersion, maxItems);
             }
 
             else if (queryParams.getScope().equalsIgnoreCase(SchemaScope.INTERNAL.toString())) {
-                getSchemaInfos(queryParams, schemaList, false);
+                totalCount += getSchemaInfos(queryParams, schemaList, false, latestVersion, maxItems);
             }
         } else {
             // Fetch all the system schemas satisfying this query parameters
-            getSchemaInfos(queryParams, schemaList, true);
+            totalCount += getSchemaInfos(queryParams, schemaList, true, latestVersion, maxItems);
             // Fetch all the private schemas satisfying the query parameters and add
             // to the list of system schemas.
-            getSchemaInfos(queryParams, schemaList, false);
+            totalCount += getSchemaInfos(queryParams, schemaList, false, latestVersion, maxItems);
         }
 
-        if (queryParams.getLatestVersion() != null && queryParams.getLatestVersion()) {
+        if (latestVersion) {
             schemaList = getLatestVersionSchemaList(schemaList);
+            totalCount = schemaList.size();
         }
 
         Comparator<SchemaInfo> compareByCreatedDate = (s1,s2) -> s1.getDateCreated().compareTo(s2.getDateCreated());
@@ -320,7 +528,7 @@ public class SchemaService implements ISchemaService {
                     .collect(Collectors.toList()));
         }
         return SchemaInfoResponse.builder().schemaInfos(schemaFinalList).count(schemaFinalList.size())
-                .offset(queryParams.getOffset()).totalCount(schemaList.size()).build();
+                .offset(queryParams.getOffset()).totalCount((int) totalCount).build();
     }
 
     @Override
@@ -364,14 +572,20 @@ public class SchemaService implements ISchemaService {
         return this.upsertSchemaInternal(schemaRequest, true);
     }
 
-    private void getSchemaInfos(QueryParams queryParams, List<SchemaInfo> schemaList, Boolean isSystemSchema)
-            throws ApplicationException {
-        if (isSystemSchema) {
-            schemaInfoStore.getSystemSchemaInfoList(queryParams).forEach(schemaList::add);
-        } else {
-            String tenant = headers.getPartitionId();
-            schemaInfoStore.getSchemaInfoList(queryParams, tenant).forEach(schemaList::add);
+    private long getSchemaInfos(QueryParams queryParams, List<SchemaInfo> schemaList, Boolean isSystemSchema,
+            boolean latestVersion, int maxItems) throws ApplicationException {
+        if (latestVersion) {
+            List<SchemaInfo> schemaInfos = isSystemSchema
+                    ? schemaInfoStore.getSystemSchemaInfoList(queryParams)
+                    : schemaInfoStore.getSchemaInfoList(queryParams, headers.getPartitionId());
+            schemaList.addAll(schemaInfos);
+            return schemaInfos.size();
         }
+        SchemaInfoPage page = isSystemSchema
+                ? schemaInfoStore.getSystemSchemaInfoPage(queryParams, maxItems)
+                : schemaInfoStore.getSchemaInfoPage(queryParams, headers.getPartitionId(), maxItems);
+        schemaList.addAll(page.getSchemaInfos());
+        return page.getTotalCount();
     }
 
     private void validatePagination(QueryParams queryParams) throws BadRequestException {
@@ -519,7 +733,7 @@ public class SchemaService implements ISchemaService {
         }
     }
 
-    private Boolean cleanSchemaProject(String schemaId, Boolean isSystemSchema) throws ApplicationException {
+    private boolean cleanSchemaProject(String schemaId, Boolean isSystemSchema) throws ApplicationException {
         if (isSystemSchema) {
             return schemaStore.cleanSystemSchemaProject(schemaId);
         } else {
