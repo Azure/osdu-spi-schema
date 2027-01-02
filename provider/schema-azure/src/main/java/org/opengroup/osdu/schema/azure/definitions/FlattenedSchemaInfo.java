@@ -14,6 +14,7 @@
 
 package org.opengroup.osdu.schema.azure.definitions;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -39,4 +40,8 @@ public class FlattenedSchemaInfo {
     private String scope;
     private String status;
     private String schema;
+
+    /** True while the schema is being deleted; otherwise absent from the stored item. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean deletePending;
 }

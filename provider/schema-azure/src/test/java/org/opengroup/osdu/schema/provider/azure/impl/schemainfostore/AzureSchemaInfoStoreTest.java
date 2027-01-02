@@ -17,7 +17,6 @@ package org.opengroup.osdu.schema.provider.azure.impl.schemainfostore;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
@@ -25,7 +24,6 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 import static org.mockito.MockitoAnnotations.initMocks;
-import static org.opengroup.osdu.schema.constants.SchemaConstants.INTERNAL_SERVER_ERROR;
 import static org.opengroup.osdu.schema.constants.SchemaConstants.INVALID_SUPERSEDEDBY_ID;
 
 import java.io.IOException;
@@ -45,6 +43,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.opengroup.osdu.azure.cosmosdb.CosmosStore;
+import org.opengroup.osdu.core.common.feature.IFeatureFlag;
 import org.opengroup.osdu.core.common.logging.JaxRsDpsLog;
 import org.opengroup.osdu.core.common.model.http.AppError;
 import org.opengroup.osdu.core.common.model.http.AppException;
@@ -72,6 +71,9 @@ import com.google.common.collect.Lists;
 public class AzureSchemaInfoStoreTest {
     @Mock
     private CosmosStore cosmosStore;
+
+    @Mock
+    private IFeatureFlag featureFlag;
 
     @Mock
     private ITenantFactory tenantFactory;
@@ -665,22 +667,18 @@ public class AzureSchemaInfoStoreTest {
     }
 
     @Test
-    public void getSchemaInfo_throwsAppException_whenSupersededBySchemaIsMissing() throws ApplicationException, NotFoundException {
-        Optional<SchemaInfoDoc> cosmosItem = Optional.of(schemaInfoDoc);
-        doReturn(cosmosItem)
+    public void getSchemaInfo_keepsSupersededBy_whenSupersedingSchemaIsMissing() throws ApplicationException, NotFoundException {
+        doReturn(Optional.of(getMockSchemaInfoDocWithSupersededBy()))
                 .when(cosmosStore)
-                .findItem(
-                        eq(dataPartitionId),
-                        any(),
-                        any(),
-                        eq(dataPartitionId + ":" + schemaId),
-                        eq(partitionKey),
-                        any());
+                .findItem(eq(dataPartitionId), any(), any(), eq(dataPartitionId + ":" + schemaId), eq(partitionKey), any());
+        doReturn(Optional.empty())
+                .when(cosmosStore)
+                .findItem(eq(dataPartitionId), any(), any(), eq(dataPartitionId + ":" + supersedingSchemaId), eq(partitionKey), any());
 
-        doReturn(getFlattenedSchemaInfo_SupersededBy()).when(schemaInfoDoc).getFlattenedSchemaInfo();
-        ApplicationException exception = assertThrows(ApplicationException.class, ()-> schemaInfoStore.getSchemaInfo(schemaId));
-        assertEquals(exception.getStatus().value(), 500);
-        assertEquals(exception.getMessage(), INVALID_SUPERSEDEDBY_ID);
+        SchemaIdentity supersededBy = schemaInfoStore.getSchemaInfo(schemaId).getSupersededBy();
+
+        assertEquals(SchemaIdentity.builder().id(supersedingSchemaId).authority("os").source("wks").entityType("well")
+                .schemaVersionMajor(1L).schemaVersionMinor(2L).schemaVersionPatch(1L).build(), supersededBy);
     }
 
     private SchemaInfo getMockSchemaInfo() {

@@ -16,6 +16,7 @@ tests:
       DATA_PARTITION_ID: { source: partition }
       SHARED_TENANT: { source: static, value: osdu }
       PRIVILEGED_USER_TOKEN: { source: token }
+      EXPOSE_FEATUREFLAG_ENABLED: { source: static, value: "true" }
   integration:
     type: maven
     path: testing

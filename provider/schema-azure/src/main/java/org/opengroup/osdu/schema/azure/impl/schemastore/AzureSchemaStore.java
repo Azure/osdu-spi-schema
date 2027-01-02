@@ -14,14 +14,23 @@
 
 package org.opengroup.osdu.schema.azure.impl.schemastore;
 
+import com.azure.core.util.Context;
+import com.azure.storage.blob.BlobClient;
+import com.azure.storage.blob.models.BlobErrorCode;
+import com.azure.storage.blob.models.BlobRequestConditions;
+import com.azure.storage.blob.models.BlobStorageException;
+import java.util.Optional;
 import org.opengroup.osdu.azure.blobstorage.BlobStore;
+import org.opengroup.osdu.azure.blobstorage.IBlobServiceClientFactory;
 import org.opengroup.osdu.core.common.logging.JaxRsDpsLog;
+import org.opengroup.osdu.core.common.model.http.AppException;
 import org.opengroup.osdu.core.common.model.http.DpsHeaders;
 import org.opengroup.osdu.schema.azure.di.CosmosContainerConfig;
 import org.opengroup.osdu.schema.azure.di.SystemResourceConfig;
 import org.opengroup.osdu.schema.constants.SchemaConstants;
 import org.opengroup.osdu.schema.exceptions.ApplicationException;
 import org.opengroup.osdu.schema.exceptions.NotFoundException;
+import org.opengroup.osdu.schema.provider.interfaces.schemainfostore.ISchemaInfoStore.DeleteCleanup;
 import org.opengroup.osdu.schema.provider.interfaces.schemastore.ISchemaStore;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -35,11 +44,17 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class AzureSchemaStore implements ISchemaStore {
 
+    /** Set only during a pending delete, which may remove the file with this ETag, or nothing if empty. */
+    private final ThreadLocal<Optional<String>> pendingDeleteFile = new ThreadLocal<>();
+
     @Autowired
     private DpsHeaders headers;
 
     @Autowired
     private BlobStore blobStore;
+
+    @Autowired
+    private IBlobServiceClientFactory blobServiceClientFactory;
 
     @Autowired
     private CosmosContainerConfig config;
@@ -154,9 +169,19 @@ public class AzureSchemaStore implements ISchemaStore {
 
         String dataPartitionId = headers.getPartitionId();
         String filePath = dataPartitionId + ":" + schemaId + SchemaConstants.JSON_EXTENSION;
+        if (pendingDeleteFile.get() != null) {
+            return deletePendingFile(schemaId, false, pendingDeleteFile.get());
+        }
         try
         {
             return blobStore.deleteFromStorageContainer(dataPartitionId, filePath, config.containerName());
+        }
+        catch (AppException e)
+        {
+            if (e.getError().getCode() == 404) {
+                return true;
+            }
+            throw new ApplicationException(SchemaConstants.INTERNAL_SERVER_ERROR);
         }
         catch (Exception e)
         {
@@ -173,13 +198,74 @@ public class AzureSchemaStore implements ISchemaStore {
     @Override
     public boolean cleanSystemSchemaProject(String schemaId) throws ApplicationException {
         String filePath = schemaId + SchemaConstants.JSON_EXTENSION;
+        if (pendingDeleteFile.get() != null) {
+            return deletePendingFile(schemaId, true, pendingDeleteFile.get());
+        }
         try
         {
             return blobStore.deleteFromStorageContainer(filePath, systemResourceConfig.getStorageContainerName());
+        }
+        catch (AppException e)
+        {
+            if (e.getError().getCode() == 404) {
+                return true;
+            }
+            throw new ApplicationException(SchemaConstants.INTERNAL_SERVER_ERROR);
         }
         catch (Exception e)
         {
             throw new ApplicationException(SchemaConstants.INTERNAL_SERVER_ERROR);
         }
+    }
+
+    /** Returns the ETag of a schema's file, or empty if there is no file. */
+    public Optional<String> getFileETag(String schemaId, boolean system) throws ApplicationException {
+        try {
+            return Optional.of(getBlobClient(schemaId, system).getProperties().getETag());
+        } catch (BlobStorageException e) {
+            if (BlobErrorCode.BLOB_NOT_FOUND.equals(e.getErrorCode())) {
+                return Optional.empty();
+            }
+            log.error("Failed to read the schema file for " + schemaId, e);
+            throw new ApplicationException(SchemaConstants.INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    /** Runs the cleanup of a pending delete, which may only remove the file with this ETag. */
+    public void runPendingDelete(Optional<String> fileETag, DeleteCleanup cleanup) throws ApplicationException {
+        pendingDeleteFile.set(fileETag);
+        try {
+            cleanup.run();
+        } finally {
+            pendingDeleteFile.remove();
+        }
+    }
+
+    private boolean deletePendingFile(String schemaId, boolean system, Optional<String> fileETag) throws ApplicationException {
+        if (fileETag.isEmpty()) {
+            return true;
+        }
+        BlobRequestConditions ifUnchanged = new BlobRequestConditions().setIfMatch(fileETag.get());
+        try {
+            getBlobClient(schemaId, system).deleteWithResponse(null, ifUnchanged, null, Context.NONE);
+            return true;
+        } catch (BlobStorageException e) {
+            if (BlobErrorCode.BLOB_NOT_FOUND.equals(e.getErrorCode())) {
+                return true;
+            }
+            log.error("Failed to delete the schema file for " + schemaId, e);
+            throw new ApplicationException(SchemaConstants.INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    private BlobClient getBlobClient(String schemaId, boolean system) {
+        String fileName = schemaId + SchemaConstants.JSON_EXTENSION;
+        if (system) {
+            return blobServiceClientFactory.getSystemBlobServiceClient()
+                    .getBlobContainerClient(systemResourceConfig.getStorageContainerName()).getBlobClient(fileName);
+        }
+        String dataPartitionId = headers.getPartitionId();
+        return blobServiceClientFactory.getBlobServiceClient(dataPartitionId)
+                .getBlobContainerClient(config.containerName()).getBlobClient(dataPartitionId + ":" + fileName);
     }
 }
