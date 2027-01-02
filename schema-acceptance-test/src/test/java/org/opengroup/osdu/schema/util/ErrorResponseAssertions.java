@@ -19,6 +19,8 @@ package org.opengroup.osdu.schema.util;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
 import org.opengroup.osdu.core.common.model.http.AppError;
@@ -55,10 +57,11 @@ public class ErrorResponseAssertions {
 
   /**
    * Asserts that the error message in the AppError contains the given substring.
+   * Supports Schema's wrapped {@code {"error":{"message":"..."}}} payloads when the client
+   * has not unwrapped them into {@link AppError#getMessage()}.
    */
   public static void assertErrorMessageContains(String substring, ClientException exception) {
-    AppError appError = getAppError(exception);
-    String message = appError.getMessage();
+    String message = resolveErrorMessage(getAppError(exception));
     assertNotNull("AppError.message must not be null", message);
     log.debug("Asserting error message contains '{}' in: {}", substring, message);
     assertTrue("Error message '" + message + "' does not contain '" + substring + "'",
@@ -69,5 +72,37 @@ public class ErrorResponseAssertions {
     AppError appError = e.getError();
     assertNotNull("Expected AppError to be present in ClientException", appError);
     return appError;
+  }
+
+  /**
+   * Prefers {@link AppError#getMessage()}; if empty, reads {@code error.message} from the raw
+   * JSON kept in {@link AppError#getReason()} (Schema wrapper shape).
+   */
+  static String resolveErrorMessage(AppError appError) {
+    if (appError.getMessage() != null && !appError.getMessage().isBlank()) {
+      return appError.getMessage();
+    }
+    String raw = appError.getReason();
+    if (raw == null || raw.isBlank()) {
+      return null;
+    }
+    try {
+      JsonElement element = JsonParser.parseString(raw);
+      if (!element.isJsonObject()) {
+        return null;
+      }
+      JsonObject root = element.getAsJsonObject();
+      JsonObject error = root;
+      if (root.has("error") && root.get("error").isJsonObject()) {
+        error = root.getAsJsonObject("error");
+      }
+      JsonElement message = error.get("message");
+      if (message != null && !message.isJsonNull()) {
+        return message.getAsString();
+      }
+    } catch (RuntimeException ignored) {
+      return null;
+    }
+    return null;
   }
 }

@@ -1,7 +1,12 @@
 package org.opengroup.osdu.schema.api;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Date;
@@ -9,6 +14,9 @@ import java.util.LinkedList;
 import org.junit.jupiter.api.Test;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.opengroup.osdu.core.common.feature.IFeatureFlag;
+import org.opengroup.osdu.core.common.model.http.AppException;
+import org.opengroup.osdu.schema.constants.SchemaConstants;
 import org.opengroup.osdu.schema.enums.SchemaScope;
 import org.opengroup.osdu.schema.enums.SchemaStatus;
 import org.opengroup.osdu.schema.exceptions.ApplicationException;
@@ -18,11 +26,16 @@ import org.opengroup.osdu.schema.model.QueryParams;
 import org.opengroup.osdu.schema.model.SchemaIdentity;
 import org.opengroup.osdu.schema.model.SchemaInfo;
 import org.opengroup.osdu.schema.model.SchemaInfoResponse;
+import org.opengroup.osdu.schema.model.SchemaReferencesResponse;
 import org.opengroup.osdu.schema.model.SchemaRequest;
 import org.opengroup.osdu.schema.model.SchemaUpsertResponse;
+
+import java.util.Collections;
+import java.util.List;
 import org.opengroup.osdu.schema.service.ISchemaService;
 import org.opengroup.osdu.schema.validation.request.SchemaInfoRequestValidator;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -44,6 +57,8 @@ public class SchemaControllerTest {
     HttpServletRequest httpServletRequest;
     @Mock
     SchemaInfoRequestValidator schemaInfoRequestValidator;
+    @Mock
+    IFeatureFlag featureFlag;
     @InjectMocks
     SchemaController schemaController;
 
@@ -146,6 +161,78 @@ public class SchemaControllerTest {
 
         when(schemaService.createSchema(schemaRequest)).thenThrow(BadRequestException.class);
         assertThrows(BadRequestException.class, () -> schemaController.createSchema(schemaRequest));
+    }
+
+    @Test
+    public void testDeleteSchema_SuccessScenario() throws ApplicationException, NotFoundException, BadRequestException {
+        String schemaId = "osdu:wks:wellbore:1.0.0";
+        when(featureFlag.isFeatureEnabled(SchemaConstants.SCHEMA_DELETE_FEATURE_NAME)).thenReturn(true);
+        doNothing().when(schemaService).deleteSchema(schemaId);
+        ResponseEntity<Void> response = schemaController.deleteSchema(schemaId);
+        assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
+        verify(schemaService).deleteSchema(schemaId);
+    }
+
+    @Test
+    public void testDeleteSchema_FeatureFlagDisabled_Returns405()
+            throws ApplicationException, NotFoundException, BadRequestException {
+        String schemaId = "osdu:wks:wellbore:1.0.0";
+        when(featureFlag.isFeatureEnabled(SchemaConstants.SCHEMA_DELETE_FEATURE_NAME)).thenReturn(false);
+        AppException ex = assertThrows(AppException.class, () -> schemaController.deleteSchema(schemaId));
+        assertEquals(HttpStatus.METHOD_NOT_ALLOWED.value(), ex.getError().getCode());
+        assertEquals("Method not allowed", ex.getError().getReason());
+        assertEquals(SchemaConstants.SCHEMA_DELETE_DISABLED, ex.getError().getMessage());
+        verify(schemaService, never()).deleteSchema(schemaId);
+    }
+
+    @Test
+    public void testDeleteSchema_NotFound() throws ApplicationException, NotFoundException, BadRequestException {
+        String schemaId = "osdu:wks:wellbore:1.0.0";
+        when(featureFlag.isFeatureEnabled(SchemaConstants.SCHEMA_DELETE_FEATURE_NAME)).thenReturn(true);
+        doThrow(NotFoundException.class).when(schemaService).deleteSchema(schemaId);
+        assertThrows(NotFoundException.class, () -> schemaController.deleteSchema(schemaId));
+    }
+
+    @Test
+    public void testDeleteSchema_ApplicationException() throws ApplicationException, NotFoundException, BadRequestException {
+        String schemaId = "osdu:wks:wellbore:1.0.0";
+        when(featureFlag.isFeatureEnabled(SchemaConstants.SCHEMA_DELETE_FEATURE_NAME)).thenReturn(true);
+        doThrow(ApplicationException.class).when(schemaService).deleteSchema(schemaId);
+        assertThrows(ApplicationException.class, () -> schemaController.deleteSchema(schemaId));
+    }
+
+    @Test
+    public void testGetSchemaReferences_SuccessScenario()
+            throws ApplicationException, NotFoundException, BadRequestException {
+        String schemaId = "osdu:wks:wellbore:1.0.0";
+        SchemaReferencesResponse body = SchemaReferencesResponse.builder()
+                .id(schemaId)
+                .referencingSchemaIds(List.of("osdu:wks:well:2.0.0"))
+                .build();
+        when(schemaService.getSchemaReferences(schemaId)).thenReturn(body);
+
+        ResponseEntity<SchemaReferencesResponse> response = schemaController.getSchemaReferences(schemaId);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals(body, response.getBody());
+        verify(schemaService).getSchemaReferences(schemaId);
+    }
+
+    @Test
+    public void testGetSchemaReferences_EmptyList()
+            throws ApplicationException, NotFoundException, BadRequestException {
+        String schemaId = "osdu:wks:wellbore:1.0.0";
+        SchemaReferencesResponse body = SchemaReferencesResponse.builder()
+                .id(schemaId)
+                .referencingSchemaIds(Collections.emptyList())
+                .build();
+        when(schemaService.getSchemaReferences(schemaId)).thenReturn(body);
+
+        ResponseEntity<SchemaReferencesResponse> response = schemaController.getSchemaReferences(schemaId);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals(0, response.getBody().getReferencingSchemaIds().size());
     }
 
     @Test

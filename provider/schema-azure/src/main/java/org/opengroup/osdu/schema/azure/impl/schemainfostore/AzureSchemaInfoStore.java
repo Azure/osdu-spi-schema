@@ -25,6 +25,8 @@ import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
 
 import org.opengroup.osdu.azure.cosmosdb.CosmosStore;
+import org.opengroup.osdu.azure.cosmosdb.ICosmosClientFactory;
+import org.opengroup.osdu.core.common.feature.IFeatureFlag;
 import org.opengroup.osdu.core.common.logging.JaxRsDpsLog;
 import org.opengroup.osdu.core.common.model.http.AppException;
 import org.opengroup.osdu.core.common.model.http.DpsHeaders;
@@ -33,6 +35,7 @@ import org.opengroup.osdu.core.common.provider.interfaces.ITenantFactory;
 import org.opengroup.osdu.schema.azure.definitions.FlattenedSchemaInfo;
 import org.opengroup.osdu.schema.azure.definitions.SchemaInfoDoc;
 import org.opengroup.osdu.schema.azure.di.SystemResourceConfig;
+import org.opengroup.osdu.schema.azure.impl.schemastore.AzureSchemaStore;
 import org.opengroup.osdu.schema.constants.SchemaConstants;
 import org.opengroup.osdu.schema.enums.SchemaScope;
 import org.opengroup.osdu.schema.enums.SchemaStatus;
@@ -48,6 +51,11 @@ import org.opengroup.osdu.schema.util.VersionHierarchyUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Repository;
+import com.azure.cosmos.CosmosContainer;
+import com.azure.cosmos.CosmosException;
+import com.azure.cosmos.models.CosmosItemRequestOptions;
+import com.azure.cosmos.models.CosmosPatchItemRequestOptions;
+import com.azure.cosmos.models.CosmosPatchOperations;
 import com.azure.cosmos.models.CosmosQueryRequestOptions;
 import com.azure.cosmos.models.PartitionKey;
 import com.azure.cosmos.models.SqlParameter;
@@ -61,6 +69,13 @@ import com.google.gson.Gson;
  */
 @Repository
 public class AzureSchemaInfoStore implements ISchemaInfoStore {
+
+	private static final String DELETE_PENDING_PATH = "/flattenedSchemaInfo/deletePending";
+	private static final String NOT_DELETE_PENDING = "NOT IS_DEFINED(c.flattenedSchemaInfo.deletePending)";
+	private static final String IF_DEVELOPMENT = "FROM c WHERE c.flattenedSchemaInfo.status = 'DEVELOPMENT' AND " + NOT_DELETE_PENDING;
+	private static final String IF_INTERNAL_DEVELOPMENT = IF_DEVELOPMENT + " AND c.flattenedSchemaInfo.scope = 'INTERNAL'";
+	private static final String IF_DELETE_PENDING = "FROM c WHERE c.flattenedSchemaInfo.deletePending = true";
+
 	@Autowired
 	private ITenantFactory tenantFactory;
 
@@ -72,6 +87,15 @@ public class AzureSchemaInfoStore implements ISchemaInfoStore {
 
 	@Autowired
 	private CosmosStore cosmosStore;
+
+	@Autowired
+	private ICosmosClientFactory cosmosClientFactory;
+
+	@Autowired
+	private AzureSchemaStore schemaStore;
+
+	@Autowired
+	private IFeatureFlag featureFlag;
 
 	@Autowired
 	private String cosmosDBName;
@@ -102,9 +126,10 @@ public class AzureSchemaInfoStore implements ISchemaInfoStore {
 		String partitioningKey =  createSchemaInfoPartitionKey(schemaIdentity);
 
 		SchemaInfoDoc schemaInfoDoc = cosmosStore.findItem(headers.getPartitionId(), cosmosDBName, schemaInfoContainer, id, partitioningKey, SchemaInfoDoc.class)
+				.filter(this::isActive)
 				.orElseThrow(() -> new NotFoundException(SchemaConstants.SCHEMA_NOT_PRESENT));
 		
-		return getSchemaInfoObject(schemaInfoDoc.getFlattenedSchemaInfo(), headers.getPartitionId());
+		return getSchemaInfoObject(schemaInfoDoc.getFlattenedSchemaInfo());
 	}
 
 	/**
@@ -119,8 +144,9 @@ public class AzureSchemaInfoStore implements ISchemaInfoStore {
 		SchemaIdentity  schemaIdentity = schemaKindToSchemaIdentity(schemaId);
 		String partitioningKey =  createSchemaInfoPartitionKey(schemaIdentity);
 		SchemaInfoDoc schemaInfoDoc = cosmosStore.findItem(systemResourceConfig.getCosmosDatabase(), schemaInfoContainer, schemaId, partitioningKey, SchemaInfoDoc.class)
+				.filter(this::isActive)
 				.orElseThrow(() -> new NotFoundException(SchemaConstants.SCHEMA_NOT_PRESENT));
-		return getSchemaInfoObject(schemaInfoDoc.getFlattenedSchemaInfo(), null);
+		return getSchemaInfoObject(schemaInfoDoc.getFlattenedSchemaInfo());
 	}
 
 	/**
@@ -145,7 +171,7 @@ public class AzureSchemaInfoStore implements ISchemaInfoStore {
 		}
 
 		log.info(SchemaConstants.SCHEMA_INFO_CREATED);
-		return getSchemaInfoObject(flattenedSchemaInfo, headers.getPartitionId());
+		return getSchemaInfoObject(flattenedSchemaInfo);
 	}
 
 	/**
@@ -169,7 +195,7 @@ public class AzureSchemaInfoStore implements ISchemaInfoStore {
 		}
 
 		log.info(SchemaConstants.SCHEMA_INFO_CREATED);
-		return getSchemaInfoObject(flattenedSchemaInfo, null);
+		return getSchemaInfoObject(flattenedSchemaInfo);
 	}
 
 	/**
@@ -187,6 +213,10 @@ public class AzureSchemaInfoStore implements ISchemaInfoStore {
 		FlattenedSchemaInfo flattenedSchemaInfo = populateSchemaInfo(schema, headers.getPartitionId());
 		String partitionKey = createSchemaInfoPartitionKey(schema.getSchemaInfo().getSchemaIdentity());
 		SchemaInfoDoc schemaInfoDoc = new SchemaInfoDoc(id, partitionKey, flattenedSchemaInfo);
+		if (isDeleteEnabled()) {
+			updateIfDevelopment(schemaInfoDoc, false);
+			return getSchemaInfoObject(flattenedSchemaInfo);
+		}
 		try {
 			cosmosStore.upsertItem(headers.getPartitionId(), cosmosDBName, schemaInfoContainer, partitionKey,schemaInfoDoc);
 		} catch (Exception ex) {
@@ -195,7 +225,7 @@ public class AzureSchemaInfoStore implements ISchemaInfoStore {
 		}
 
 		log.info(SchemaConstants.SCHEMA_INFO_UPDATED);
-		return getSchemaInfoObject(flattenedSchemaInfo, headers.getPartitionId());
+		return getSchemaInfoObject(flattenedSchemaInfo);
 	}
 
 	/**
@@ -212,6 +242,10 @@ public class AzureSchemaInfoStore implements ISchemaInfoStore {
 		String partitionKey = createSchemaInfoPartitionKey(schema.getSchemaInfo().getSchemaIdentity());
 		SchemaInfoDoc schemaInfoDoc = new SchemaInfoDoc(id, partitionKey, flattenedSchemaInfo);
 
+		if (isDeleteEnabled()) {
+			updateIfDevelopment(schemaInfoDoc, true);
+			return getSchemaInfoObject(flattenedSchemaInfo);
+		}
 		try {
 			cosmosStore.upsertItem(systemResourceConfig.getCosmosDatabase(), schemaInfoContainer, partitionKey,schemaInfoDoc);
 		} catch (Exception ex) {
@@ -220,7 +254,7 @@ public class AzureSchemaInfoStore implements ISchemaInfoStore {
 		}
 
 		log.info(SchemaConstants.SCHEMA_INFO_UPDATED);
-		return getSchemaInfoObject(flattenedSchemaInfo, null);
+		return getSchemaInfoObject(flattenedSchemaInfo);
 	}
 
 	/**
@@ -271,6 +305,134 @@ public class AzureSchemaInfoStore implements ISchemaInfoStore {
 	}
 
 	@Override
+	public boolean markDevelopmentSchemaForDeletion(String schemaId) throws ApplicationException {
+		return markForDeletion(schemaId, false, IF_INTERNAL_DEVELOPMENT).isPresent();
+	}
+
+	@Override
+	public boolean markDevelopmentSystemSchemaForDeletion(String schemaId) throws ApplicationException {
+		return markForDeletion(schemaId, true, IF_DEVELOPMENT).isPresent();
+	}
+
+	/** The ETags keep a stalled delete from removing a newer schema that reuses the ID. */
+	@Override
+	public boolean completePendingDelete(String schemaId, boolean system, DeleteCleanup cleanup) throws ApplicationException {
+		// Read before re-marking: a mark that is still there proves the file isn't from a newer schema.
+		Optional<String> fileETag = schemaStore.getFileETag(schemaId, system);
+		Optional<String> itemETag = markForDeletion(schemaId, system, IF_DELETE_PENDING);
+		if (itemETag.isEmpty()) {
+			return false;
+		}
+		schemaStore.runPendingDelete(fileETag, cleanup);
+		deleteMarkedItem(schemaId, system, itemETag.get());
+		return true;
+	}
+
+	@Override
+	public List<String> findSchemaIdsReferencing(String schemaId) throws ApplicationException {
+		return findReferences(schemaId, Collections.singletonList(headers.getPartitionId()));
+	}
+
+	@Override
+	public List<String> findSystemSchemaIdsReferencing(String schemaId) throws ApplicationException {
+		List<String> dataPartitionIds = new ArrayList<>();
+		dataPartitionIds.add(null); // the system store
+		try {
+			tenantFactory.listTenantInfo().forEach(tenant -> dataPartitionIds.add(tenant.getName()));
+		} catch (RuntimeException ex) {
+			log.error("Failed to list partitions while looking for references to " + schemaId, ex);
+			throw new ApplicationException(SchemaConstants.INTERNAL_SERVER_ERROR);
+		}
+		return findReferences(schemaId, dataPartitionIds);
+	}
+
+	/** Fails if any store can't be read, because a partial list could let a schema in use be deleted. */
+	private List<String> findReferences(String schemaId, List<String> dataPartitionIds) throws ApplicationException {
+		// Stored schemas are compact JSON, so an exact $ref always has this text.
+		SqlQuerySpec query = new SqlQuerySpec("SELECT c.flattenedSchemaInfo.id FROM c" +
+				" WHERE c.flattenedSchemaInfo.id != @id" +
+				" AND " + NOT_DELETE_PENDING +
+				" AND (CONTAINS(c.flattenedSchemaInfo.schema, @ref) OR CONTAINS(c.flattenedSchemaInfo.schema, @definitionRef))",
+				new SqlParameter("@id", schemaId),
+				new SqlParameter("@ref", "\"$ref\":\"" + schemaId + "\""),
+				new SqlParameter("@definitionRef", "\"$ref\":\"#/definitions/" + schemaId + "\""));
+		Set<String> ids = new LinkedHashSet<>();
+		for (String dataPartitionId : dataPartitionIds) {
+			try {
+				queryItemsInCosmos(dataPartitionId, cosmosDBName, schemaInfoContainer, query,
+						new CosmosQueryRequestOptions(), FlattenedSchemaInfo.class)
+						.forEach(info -> ids.add(info.getId()));
+			} catch (RuntimeException ex) {
+				log.error(String.format("Failed to look for references to %s in partition '%s'", schemaId, dataPartitionId), ex);
+				throw new ApplicationException(SchemaConstants.INTERNAL_SERVER_ERROR);
+			}
+		}
+		return new ArrayList<>(ids);
+	}
+
+	private boolean isActive(SchemaInfoDoc schemaInfoDoc) {
+		return !Boolean.TRUE.equals(schemaInfoDoc.getFlattenedSchemaInfo().getDeletePending());
+	}
+
+	private boolean isDeleteEnabled() {
+		return featureFlag.isFeatureEnabled(SchemaConstants.SCHEMA_DELETE_FEATURE_NAME);
+	}
+
+	private void updateIfDevelopment(SchemaInfoDoc schemaInfoDoc, boolean system) throws ApplicationException, BadRequestException {
+		CosmosPatchOperations update = CosmosPatchOperations.create()
+				.replace("/flattenedSchemaInfo", schemaInfoDoc.getFlattenedSchemaInfo());
+		if (patchIf(IF_DEVELOPMENT, schemaInfoDoc.getFlattenedSchemaInfo().getId(), system, update).isEmpty()) {
+			throw new BadRequestException(SchemaConstants.INVALID_SCHEMA_UPDATE);
+		}
+		log.info(SchemaConstants.SCHEMA_INFO_UPDATED);
+	}
+
+	private Optional<String> markForDeletion(String schemaId, boolean system, String condition) throws ApplicationException {
+		return patchIf(condition, schemaId, system, CosmosPatchOperations.create().set(DELETE_PENDING_PATH, true));
+	}
+
+	/** Returns the item's new ETag, or empty if the item is missing or doesn't meet the condition. */
+	private Optional<String> patchIf(String condition, String schemaId, boolean system, CosmosPatchOperations operations)
+			throws ApplicationException {
+		try {
+			return Optional.of(getContainer(system).patchItem(getItemId(schemaId, system), getPartitionKey(schemaId), operations,
+					new CosmosPatchItemRequestOptions().setFilterPredicate(condition), SchemaInfoDoc.class).getETag());
+		} catch (CosmosException ex) {
+			if (ex.getStatusCode() == 404 || ex.getStatusCode() == 412) {
+				return Optional.empty();
+			}
+			log.error("Failed to update schema metadata for " + schemaId, ex);
+			throw new ApplicationException(SchemaConstants.INTERNAL_SERVER_ERROR);
+		}
+	}
+
+	private void deleteMarkedItem(String schemaId, boolean system, String eTag) throws ApplicationException {
+		CosmosItemRequestOptions ifUnchanged = new CosmosItemRequestOptions().setIfMatchETag(eTag);
+		try {
+			getContainer(system).deleteItem(getItemId(schemaId, system), getPartitionKey(schemaId), ifUnchanged);
+		} catch (CosmosException ex) {
+			if (ex.getStatusCode() != 404) {
+				log.error("Failed to delete schema metadata for " + schemaId, ex);
+				throw new ApplicationException(SchemaConstants.INTERNAL_SERVER_ERROR);
+			}
+		}
+	}
+
+	private CosmosContainer getContainer(boolean system) {
+		return system
+				? cosmosClientFactory.getSystemClient().getDatabase(systemResourceConfig.getCosmosDatabase()).getContainer(schemaInfoContainer)
+				: cosmosClientFactory.getClient(headers.getPartitionId()).getDatabase(cosmosDBName).getContainer(schemaInfoContainer);
+	}
+
+	private String getItemId(String schemaId, boolean system) {
+		return system ? schemaId : headers.getPartitionId() + ":" + schemaId;
+	}
+
+	private PartitionKey getPartitionKey(String schemaId) {
+		return new PartitionKey(createSchemaInfoPartitionKey(schemaKindToSchemaIdentity(schemaId)));
+	}
+
+	@Override
 	public String getLatestMinorVerSchema(SchemaInfo schemaInfo) throws ApplicationException {
 		
 		String partitionKey = createSchemaInfoPartitionKey(schemaInfo.getSchemaIdentity());
@@ -299,6 +461,9 @@ public class AzureSchemaInfoStore implements ISchemaInfoStore {
 		TreeMap<Long, String> sortedMap = new TreeMap<>(Collections.reverseOrder());
 		for (SchemaInfoDoc info : schemaInfoList)
 		{
+			if (!isActive(info)) {
+				continue;
+			}
 			sortedMap.put(info.getFlattenedSchemaInfo().getMinorVersion(), info.getFlattenedSchemaInfo().getSchema());
 		}
 
@@ -326,7 +491,10 @@ public class AzureSchemaInfoStore implements ISchemaInfoStore {
 		List<SchemaInfo> schemaList = new LinkedList<>();
 		for (SchemaInfoDoc info: schemaInfoList)
 		{
-			schemaList.add(getSchemaInfoObject(info.getFlattenedSchemaInfo(), tenantId));
+			if (!isActive(info)) {
+				continue;
+			}
+			schemaList.add(getSchemaInfoObject(info.getFlattenedSchemaInfo()));
 		}
 
 		if (queryParams.getLatestVersion() != null && queryParams.getLatestVersion()) {
@@ -351,7 +519,10 @@ public class AzureSchemaInfoStore implements ISchemaInfoStore {
 		List<SchemaInfo> schemaList = new LinkedList<>();
 		for (SchemaInfoDoc info: schemaInfoList)
 		{
-			schemaList.add(getSchemaInfoObject(info.getFlattenedSchemaInfo(), null));
+			if (!isActive(info)) {
+				continue;
+			}
+			schemaList.add(getSchemaInfoObject(info.getFlattenedSchemaInfo()));
 		}
 
 		if (queryParams.getLatestVersion() != null && queryParams.getLatestVersion()) {
@@ -440,7 +611,7 @@ public class AzureSchemaInfoStore implements ISchemaInfoStore {
 			SchemaIdentity schemaIdentity = schemaKindToSchemaIdentity(schemaInfo.getSupersededBy().getId());
 			String partitionKey = createSchemaInfoPartitionKey(schemaIdentity);
 
-			if ( !findItemInCosmosStore(dataPartitionId, cosmosDBName, schemaInfoContainer, id, partitionKey, FlattenedSchemaInfo.class).isPresent()) {
+			if (findItemInCosmosStore(dataPartitionId, cosmosDBName, schemaInfoContainer, id, partitionKey, SchemaInfoDoc.class).filter(this::isActive).isEmpty()) {
 				log.error(SchemaConstants.INVALID_SUPERSEDEDBY_ID);
 				throw new BadRequestException(SchemaConstants.INVALID_SUPERSEDEDBY_ID);
 			}
@@ -464,23 +635,12 @@ public class AzureSchemaInfoStore implements ISchemaInfoStore {
 				.build();
 	}
 
-	private SchemaInfo getSchemaInfoObject(FlattenedSchemaInfo flattenedSchemaInfo, String dataPartitionId) throws ApplicationException {
+	private SchemaInfo getSchemaInfoObject(FlattenedSchemaInfo flattenedSchemaInfo) {
 		SchemaIdentity superSededBy = null;
 		if (!flattenedSchemaInfo.getSupersededBy().isEmpty()) {
-			String id = flattenedSchemaInfo.getSupersededBy();
-			if ( dataPartitionId != null && !dataPartitionId.isEmpty()) {
-				id = dataPartitionId + ":" + id;
-			}
-
-			SchemaIdentity schemaIdentity = schemaKindToSchemaIdentity(flattenedSchemaInfo.getSupersededBy());
-			String partitionKey = createSchemaInfoPartitionKey(schemaIdentity);
-			try {
-				SchemaInfoDoc doc = findItemInCosmosStore(dataPartitionId, cosmosDBName, schemaInfoContainer, id, partitionKey, SchemaInfoDoc.class).orElseThrow(()-> new NotFoundException(SchemaConstants.SCHEMA_NOT_PRESENT));
-				superSededBy = getSchemaIdentity(doc.getFlattenedSchemaInfo());
-			} catch (AppException | NotFoundException ex) {
-				log.error(SchemaConstants.INVALID_SUPERSEDEDBY_ID);
-				throw new ApplicationException(SchemaConstants.INVALID_SUPERSEDEDBY_ID);
-			}
+			// The superseding schema may have been deleted, so build its identity from the stored ID.
+			superSededBy = schemaKindToSchemaIdentity(flattenedSchemaInfo.getSupersededBy());
+			superSededBy.setId(flattenedSchemaInfo.getSupersededBy());
 		}
 
 		return SchemaInfo.builder().createdBy(flattenedSchemaInfo.getCreatedBy())

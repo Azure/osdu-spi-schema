@@ -158,7 +158,7 @@ public class AzureSchemaStoreTest {
         expectedException.expect(ApplicationException.class);
         expectedException.expectMessage(SchemaConstants.INTERNAL_SERVER_ERROR);
 
-        doThrow(AppException.class).when(blobStore).deleteFromStorageContainer(dataPartitionId, filePath, containerName);
+        doThrow(new AppException(500, "error", "error")).when(blobStore).deleteFromStorageContainer(dataPartitionId, filePath, containerName);
         schemaStore.cleanSchemaProject(FILE_PATH);
     }
 
@@ -168,12 +168,22 @@ public class AzureSchemaStoreTest {
         expectedException.expect(ApplicationException.class);
         expectedException.expectMessage(SchemaConstants.INTERNAL_SERVER_ERROR);
 
-        doThrow(AppException.class).when(blobStore).deleteFromStorageContainer(filePathPublic, systemContainerName);
+        doThrow(new AppException(500, "error", "error")).when(blobStore).deleteFromStorageContainer(filePathPublic, systemContainerName);
 
         schemaStore.cleanSystemSchemaProject(FILE_PATH);
 
         // This is temporary and will be removed once schema-core starts consuming *system* methods
         schemaStore.cleanSchemaProject(FILE_PATH);
+    }
+
+    @Test
+    public void testDeleteSchema_FileAlreadyGone() throws ApplicationException {
+        AppException notFound = new AppException(404, "error", "error");
+        doThrow(notFound).when(blobStore).deleteFromStorageContainer(dataPartitionId, filePath, containerName);
+        doThrow(notFound).when(blobStore).deleteFromStorageContainer(filePathPublic, systemContainerName);
+
+        Assert.assertTrue(schemaStore.cleanSchemaProject(FILE_PATH));
+        Assert.assertTrue(schemaStore.cleanSystemSchemaProject(FILE_PATH));
     }
 
     @Test

@@ -44,7 +44,7 @@ public class SchemaInfo {
 	@Schema(description = "Schema lifecycle status", example = "PUBLISHED")
 	private SchemaStatus status;
 
-	@Schema(description = "Schema visibility — INTERNAL (partition-scoped) or SHARED (platform-wide). System-assigned based on the partition-id.", example = "INTERNAL")
+	@Schema(description = "Schema visibility — INTERNAL (partition-scoped) or SHARED (platform-wide). System-assigned by create/update API: private schema API → INTERNAL; system schema API (`/schemas/system`) → SHARED. Not client-selectable.", example = "INTERNAL")
 	private SchemaScope scope;
 
 	@JsonInclude(Include.NON_NULL)
